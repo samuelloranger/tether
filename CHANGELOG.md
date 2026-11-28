@@ -2,6 +2,33 @@
 
 One version ships every platform at once: iPhone, iPad and Mac through [TestFlight](https://testflight.apple.com/join/j7rPkfhq), Windows and Linux as installers on the [latest release](https://github.com/samuelloranger/tether/releases/latest). Each version's notes below are the same text as its GitHub release, without the per-release download instructions.
 
+## [6.7.3](https://github.com/samuelloranger/tether/releases/tag/v6.7.3) — 2026-11-28
+
+### New
+- **Chat projects stay in the list after their last chat ends.** In the iPhone and iPad drawer and the desktop sidebar, every project has a **+** that starts a new chat in that folder. An empty project can be removed: from its context menu on iPhone and iPad, or with its × on desktop. Pinned chats now sit first inside their project, marked with a pin.
+
+### Changed
+- **Large text sizes fit the screen.** At the largest accessibility text sizes the session drawer, Home and chats stay inside the screen instead of running off its edges. The drawer takes the full width, its header stacks, and the terminal header stops growing like a system bar. Long-press one of its buttons to see a large label.
+- **A changed host key explains itself.** The screen says the key no longer matches the one saved on the first connection and that someone may be intercepting the connection, and shows the expected and received fingerprints in labelled, selectable rows. It no longer offers Retry, which could never succeed.
+- **Home is more compact.** Machine cards drop the "saved" badge and its status dot, which never changed, and fit more machines on screen. The Keys tab keeps only its own Generate, Import and Paste actions.
+- **The Tether themes are fully neutral.** The default Tether terminal background is now true black like the rest of the app. Tether Light uses neutral greys, and its faint text and placeholders are darker so they stay readable. System buttons such as Done and Back use the text colour, and the accent is kept for toggles and selections.
+- **The chat list matches the drawer.** Opening Chat from a machine on Home shows sentence-case sections and each chat's state as a word, with no coloured badges.
+- **On Mac, buttons respond to the pointer.** Hovering lightens a control, and icon-only buttons show a tooltip.
+- **Finished chat turns no longer end with a receipt card.** The steps above already fold into a one-line summary, so the separate list of changed files and commands is gone.
+
+### Fixed
+- Starting a new chat from a project opens it at `~/…` when the folder is in your own home directory, instead of the full path.
+- On desktop, small images in chats are no longer scaled up and blurred.
+- The Docker card shows when its data was fetched as a readable date instead of a raw timestamp.
+- While a chat catches up after reconnecting, its status pill no longer covers the last line of the conversation.
+
+### Under the hood
+- Hosts need the updated `tether` (`bash install.sh`) to keep projects listed after their last chat ends. With an older host, the list shows only projects that still have chats, as before.
+
+Pull requests: #379, #380, #381, #382, #383
+
+**Full Changelog**: https://github.com/samuelloranger/tether/compare/v6.7.2...v6.7.3
+
 ## [6.7.2](https://github.com/samuelloranger/tether/releases/tag/v6.7.2) — 2026-11-21
 
 ### New
