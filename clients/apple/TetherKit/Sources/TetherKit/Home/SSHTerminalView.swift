@@ -90,42 +90,8 @@ public struct SSHTerminalView: View {
 
   // Split from `presentations` so the type checker keeps up with the modifier chain.
   private var core: some View {
-    ZStack(alignment: .leading) {
-      terminalStack
-        .opacity(content.showsChat ? 0 : 1)
-        .allowsHitTesting(!content.showsChat)
-        .accessibilityHidden(content.showsChat)
-        .ignoresSafeArea(.keyboard, edges: content.showsChat ? .bottom : [])
-      if let route = content.chat {
-        EmbeddedChat(
-          model: liveChats.model(for: route, fresh: content.fresh) { controller.makeChatModel(route: route) },
-          folder: route.cwd,
-          controller: controller, needsYou: drawerNeedsYou, onSessions: { setDrawer(open: true) },
-          onContinueInTerminal: { id, cwd in await continueInTerminal(chat: route.name, sessionId: id, cwd: cwd) },
-          onOpenChat: openChat)
-          .id(content.viewID)
-      }
-      if drawerProgress > 0 {
-        Color.black.opacity(0.6 * min(drawerProgress, 1)).ignoresSafeArea()
-          .onTapGesture { setDrawer(open: false) }
-          .transition(.opacity)
-        drawer
-          // Past fully open the panel stretches rather than tearing away from
-          // the edge, so the pull still reads as the finger being heard.
-          .frame(width: panelWidth * max(1, drawerProgress))
-          .offset(x: -panelWidth * (1 - min(drawerProgress, 1)))
-          // A drag mounts the panel outside an animation, so it appears exactly
-          // under the finger; the button mounts it inside one, and it slides.
-          .transition(TetherMotion.drawerTransition(reduceMotion: reduceMotion))
-      }
-    }
-    .background {
-      GeometryReader { proxy in
-        Color.clear
-          .onAppear { containerWidth = proxy.size.width }
-          .onChange(of: proxy.size.width) { containerWidth = $1 }
-      }
-    }
+    layers
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
     .overlay(alignment: .bottom) {
       transferBanner.animation(TetherMotion.ui(TetherMotion.overlay, reduceMotion: reduceMotion), value: controller.transfer)
     }
@@ -264,6 +230,39 @@ public struct SSHTerminalView: View {
     .onChange(of: ObjectIdentifier(controller)) { refocusOnMac() }
     .onAppear { refocusOnMac() }
     .focusedSceneValue(\.terminalMenuActions, menuActions)
+  }
+
+  /// The screen's layers; `core` adds the modifiers, which keeps each expression small enough for older compilers.
+  private var layers: some View {
+    ZStack(alignment: .leading) {
+      terminalStack
+        .opacity(content.showsChat ? 0 : 1)
+        .allowsHitTesting(!content.showsChat)
+        .accessibilityHidden(content.showsChat)
+        .ignoresSafeArea(.keyboard, edges: content.showsChat ? .bottom : [])
+      if let route = content.chat {
+        EmbeddedChat(
+          model: liveChats.model(for: route, fresh: content.fresh) { controller.makeChatModel(route: route) },
+          folder: route.cwd,
+          controller: controller, needsYou: drawerNeedsYou, onSessions: { setDrawer(open: true) },
+          onContinueInTerminal: { id, cwd in await continueInTerminal(chat: route.name, sessionId: id, cwd: cwd) },
+          onOpenChat: openChat)
+          .id(content.viewID)
+      }
+      if drawerProgress > 0 {
+        Color.black.opacity(0.6 * min(drawerProgress, 1)).ignoresSafeArea()
+          .onTapGesture { setDrawer(open: false) }
+          .transition(.opacity)
+        drawer
+          // Past fully open the panel stretches rather than tearing away from
+          // the edge, so the pull still reads as the finger being heard.
+          .frame(width: panelWidth * max(1, drawerProgress))
+          .offset(x: -panelWidth * (1 - min(drawerProgress, 1)))
+          // A drag mounts the panel outside an animation, so it appears exactly
+          // under the finger; the button mounts it inside one, and it slides.
+          .transition(TetherMotion.drawerTransition(reduceMotion: reduceMotion))
+      }
+    }
   }
 
   private func presentations(_ base: some View) -> some View {
