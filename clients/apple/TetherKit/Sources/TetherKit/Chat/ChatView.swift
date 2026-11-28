@@ -291,6 +291,8 @@ struct ChatView: View {
       if model.state.turn == .working && !answerPending && !catchingUp {
         WorkingIndicator(activity: model.state.subagentActivity ?? ChatVerbs.pick(model.verbs, seed: turnSeed))
       }
+      // Room for the floating Catching up pill, so it never sits on the last line.
+      if catchingUp { Color.clear.frame(height: 28).accessibilityHidden(true) }
       #if DEBUG
       if probeLastRow {
         Color.clear.frame(height: 1)
