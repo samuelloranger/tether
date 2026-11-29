@@ -577,14 +577,10 @@ impl GitPanel {
         page.missing = false;
         let number = page.pr.number;
         let top = self.workspace.as_ref().map(|w| w.top.as_str());
-        let held = match (&self.merge_methods, top) {
-            (Some(c), Some(top))
-                if c.top == top && now.saturating_sub(c.at) < MERGE_METHODS_TTL =>
-            {
-                true
-            }
-            _ => false,
-        };
+        let held = matches!(
+            (&self.merge_methods, top),
+            (Some(c), Some(top)) if c.top == top && now.saturating_sub(c.at) < MERGE_METHODS_TTL
+        );
         let Some(page) = self.pr_page() else { return };
         page.with_methods = !held;
         fx.push(GitFx::Run(GitJob::PrDetail {
