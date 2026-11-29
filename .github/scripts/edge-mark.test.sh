@@ -36,8 +36,12 @@ git update-ref refs/edge-marks/ios "$MARK"
 git update-ref refs/edge-marks/desktop "$FIRST"
 if bash "$SCRIPT" read desktop 2> /dev/null; then fail "a mark ref at an ordinary commit is an error"; fi
 
-STRAY=$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 0123456789abcdef0123456789abcdef01234567)
-git update-ref refs/edge-marks/mac "$STRAY"
-if bash "$SCRIPT" read mac 2> /dev/null; then fail "a mark recording a commit the clone lacks is an error"; fi
+GONE=0123456789abcdef0123456789abcdef01234567
+git update-ref refs/edge-marks/mac "$(bash "$SCRIPT" mark mac "$GONE")"
+[ "$(bash "$SCRIPT" read mac)" = "$GONE" ] || fail "a mark recording a commit the clone lacks still reads as that commit"
+
+git update-ref refs/edge-marks/mac "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m main)"
+if bash "$SCRIPT" read mac 2> /dev/null; then fail "a mark whose subject is not a commit id is an error"; fi
+if bash "$SCRIPT" mark mac HEAD > /dev/null 2>&1; then fail "only a full commit id is marked"; fi
 
 echo "edge-mark: all checks passed"

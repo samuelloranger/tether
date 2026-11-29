@@ -137,14 +137,11 @@ jobs:
                 # last edge build shipped, or when there is no such commit to compare with. CI
                 # runs can finish out of order, so a commit the mark already contains is stale:
                 # building it would ship older code under a newer build number.
-                # A commit from before edge-mark.sh has its refs pointing at shipped commits.
-                mark_of() {
-                  if [ -f .github/scripts/edge-mark.sh ]; then
-                    bash .github/scripts/edge-mark.sh read "$1"
-                  else
-                    git rev-parse -q --verify "refs/edge/$1" || true
-                  fi
-                }
+                # main's copy: a workflow_run for an older commit checks out a tree that may
+                # predate the script.
+                EDGE_MARK="$RUNNER_TEMP/edge-mark.sh"
+                git show origin/main:.github/scripts/edge-mark.sh > "$EDGE_MARK"
+                mark_of() { bash "$EDGE_MARK" read "$1"; }
                 changed() {
                   local base files
                   # `changed` runs as an if condition, where set -e does not apply.
@@ -805,9 +802,10 @@ jobs:
     if: always() && needs.plan.result == 'success' && needs.plan.outputs.lane == 'edge'
     runs-on: ubuntu-latest
     steps:
+      # main's edge-mark.sh, whichever commit this run built; a mark records REF by its id only.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.ref }}
+          ref: main
 
       - name: Move the marks
         env:
@@ -822,11 +820,7 @@ jobs:
           for platform in ios mac desktop; do
             shipped="${platform^^}"
             [ "${!shipped}" = true ] || continue
-            if [ -f .github/scripts/edge-mark.sh ]; then
-              mark="$(bash .github/scripts/edge-mark.sh mark "$platform" "$REF")"
-              git push --force origin "$mark:refs/edge-marks/$platform"
-            else
-              git push --force origin "$REF:refs/edge/$platform"
-            fi
+            mark="$(bash .github/scripts/edge-mark.sh mark "$platform" "$REF")"
+            git push --force origin "$mark:refs/edge-marks/$platform"
             echo "$platform shipped ${REF:0:7}"
           done
