@@ -13,7 +13,7 @@ name: Release builds
 # patch version (a build of X.Y.Z+1, so it always sits above the last release), and the
 # desktop client goes to the edge update channel as X.Y.Z+1-main.N. No tag, no GitHub release.
 # Only what changed since the last edge build of that platform is rebuilt; the hidden refs
-# refs/edge/ios, refs/edge/mac and refs/edge/desktop record those commits.
+# refs/edge/ios, refs/edge/mac and refs/edge/desktop record those commits (.github/scripts/edge-mark.sh).
 # The push itself starts the edge run, so it builds while CI runs; each upload first waits
 # for that commit's CI (.github/scripts/wait-for-ci.sh) and ships nothing if it failed. CI
 # completing also starts a run (workflow_run): it is how a re-run CI that turned green still
@@ -136,9 +136,17 @@ jobs:
                 # last edge build shipped, or when there is no such commit to compare with. CI
                 # runs can finish out of order, so a commit the mark already contains is stale:
                 # building it would ship older code under a newer build number.
+                # A commit from before edge-mark.sh has its refs pointing at shipped commits.
+                mark_of() {
+                  if [ -f .github/scripts/edge-mark.sh ]; then
+                    bash .github/scripts/edge-mark.sh read "$1"
+                  else
+                    git rev-parse -q --verify "refs/edge/$1" || true
+                  fi
+                }
                 changed() {
                   local base files
-                  base="$(git rev-parse -q --verify "refs/edge/$1" || true)"
+                  base="$(mark_of "$1")"
                   if [ -z "$base" ]; then
                     echo "$1: no earlier edge build to compare with"
                     return 0
@@ -808,9 +816,14 @@ jobs:
         run: |
           set -euo pipefail
           # A mark only moves forward: plan skips stale commits, so REF descends from it.
+          # A mark commit, not REF itself: the token cannot move a ref across a workflow change.
           for platform in ios mac desktop; do
             shipped="${platform^^}"
             [ "${!shipped}" = true ] || continue
-            git push --force origin "$REF:refs/edge/$platform"
+            target="$REF"
+            if [ -f .github/scripts/edge-mark.sh ]; then
+              target="$(bash .github/scripts/edge-mark.sh mark "$platform" "$REF")"
+            fi
+            git push --force origin "$target:refs/edge/$platform"
             echo "$platform shipped ${REF:0:7}"
           done

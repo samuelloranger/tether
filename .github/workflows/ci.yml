@@ -62,6 +62,9 @@ jobs:
           go test ./...
           sh ../../scripts/install.test.sh
 
+      - name: Test the edge marks script
+        run: bash .github/scripts/edge-mark.test.sh
+
   # The shipping product: the native Swift client. Builds TetherIOS for the
   # simulator and Mac Catalyst and runs the TetherKit tests. Signing is off — this proves the
   # sources compile and render, nothing more.
