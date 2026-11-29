@@ -250,7 +250,7 @@ jobs:
   ios:
     needs: [plan, draft]
     if: needs.plan.outputs.ios == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -258,7 +258,7 @@ jobs:
 
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.0"
 
       # altool discovers the key by ID under ~/.appstoreconnect/private_keys;
       # xcodebuild wants an explicit path. Write it once, satisfy both.
@@ -522,7 +522,7 @@ jobs:
   mac:
     needs: [plan, draft]
     if: needs.plan.outputs.mac == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The Mac app rides along with the iOS build; a Mac failure never holds the
     # GitHub release in draft. `shipped` tells the edge marks whether TestFlight got it,
     # since this job reports success either way.
@@ -550,7 +550,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         if: steps.signing.outputs.ready == 'true'
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.0"
 
       - name: Install App Store Connect API key
         if: steps.signing.outputs.ready == 'true'
