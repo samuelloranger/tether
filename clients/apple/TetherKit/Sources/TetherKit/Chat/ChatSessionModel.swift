@@ -841,6 +841,17 @@ final class ChatSessionModel {
   /// The transcript with each Workflow and background subagent row as the host reports it (see `ChatWorkflowTracker`).
   var displayItems: [ChatItem] { hasEnded ? state.items : workflowTracker.display(state.items) }
 
+  /// Subagents still at work, for the strip under the header; a chat that has ended shows none.
+  var activeSubagents: [ChatToolCall] { hasEnded ? [] : ChatState.activeSubagents(in: displayItems) }
+
+  /// A subagent launch row as the transcript shows it, for the screen that opens onto its chat.
+  func subagentCall(_ id: String) -> ChatToolCall? {
+    for item in displayItems {
+      if case let .tool(call) = item.kind, call.id == id { return call }
+    }
+    return nil
+  }
+
   /// Running workflows for the strip; a chat that has ended shows none.
   var runningWorkflows: [ChatWorkflowRun] { hasEnded ? [] : workflowTracker.running }
 

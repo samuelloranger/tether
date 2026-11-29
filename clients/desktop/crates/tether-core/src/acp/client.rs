@@ -175,6 +175,11 @@ impl ChatClient {
         if let Some(id) = session_id {
             params.insert("sessionId".into(), json!(id));
         }
+        // Without it the adapter keeps a subagent's own prose and thinking to itself.
+        params.insert(
+            "_meta".into(),
+            json!({"claudeCode": {"options": {"forwardSubagentText": true}}}),
+        );
         params
     }
 
@@ -336,8 +341,10 @@ impl ChatClient {
     pub fn fork_session(&mut self, cwd: &str) -> Outbound {
         let source = self.journal.fork_source.clone();
         let mut params = self.setup_params(cwd, source.as_ref().map(|s| s.session_id.as_str()));
-        if let Some(meta) = source.and_then(|s| s.meta()) {
-            params.insert("_meta".into(), meta);
+        if let Some(Value::Object(extra)) = source.and_then(|s| s.meta())
+            && let Some(Value::Object(meta)) = params.get_mut("_meta")
+        {
+            meta.extend(extra);
         }
         // Silent: a refused fork must not show as an error row, the text copy takes over.
         self.request(
@@ -1755,7 +1762,7 @@ mod tests {
         assert_eq!(v["id"], json!(2));
         assert_eq!(
             v["params"],
-            json!({"sessionId": "sess-4", "cwd": "/work/project", "mcpServers": []})
+            json!({"sessionId": "sess-4", "cwd": "/work/project", "mcpServers": [], "_meta": {"claudeCode": {"options": {"forwardSubagentText": true}}}})
         );
     }
 
@@ -2101,7 +2108,7 @@ mod tests {
         assert_eq!(v["params"]["mcpServers"][0]["name"], json!("docs"));
         assert_eq!(
             v["params"]["_meta"],
-            json!({"jetbrains": {"air": {"fork": {"version": 1, "messageId": "msg-9"}}}})
+            json!({"claudeCode": {"options": {"forwardSubagentText": true}}, "jetbrains": {"air": {"fork": {"version": 1, "messageId": "msg-9"}}}})
         );
         let done = c.feed(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"forked-1\",\"modes\":{}}}\n");
         assert_eq!(done[0].kind, RequestKind::ForkSession);
@@ -2113,7 +2120,37 @@ mod tests {
         let mut c = initialized(client(branch_journal(None)), ALL_CAPS);
         let v = parse(&c.open_session("/work", None).line);
         assert_eq!(method(&v), "session/fork");
-        assert!(v["params"].get("_meta").is_none());
+        assert!(v["params"]["_meta"].get("jetbrains").is_none());
+        assert_eq!(
+            v["params"]["_meta"]["claudeCode"]["options"]["forwardSubagentText"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn new_load_fork_and_resume_ask_the_adapter_to_forward_subagent_text() {
+        let flag = json!(true);
+        let mut c = initialized(client(Journal::default()), NO_CAPS);
+        let v = parse(&c.new_session("/w").line);
+        assert_eq!(
+            v["params"]["_meta"]["claudeCode"]["options"]["forwardSubagentText"],
+            flag
+        );
+        let v = parse(&c.load_session("old", "/w").line);
+        assert_eq!(
+            v["params"]["_meta"]["claudeCode"]["options"]["forwardSubagentText"],
+            flag
+        );
+        let v = parse(&c.fork_session("/w").line);
+        assert_eq!(
+            v["params"]["_meta"]["claudeCode"]["options"]["forwardSubagentText"],
+            flag
+        );
+        let v = parse(&c.resume_session("old", "/w").line);
+        assert_eq!(
+            v["params"]["_meta"]["claudeCode"]["options"]["forwardSubagentText"],
+            flag
+        );
     }
 
     #[test]
@@ -2141,7 +2178,10 @@ mod tests {
     fn folders_and_servers_are_left_out_when_the_agent_did_not_advertise_them() {
         let mut c = initialized(client(branch_journal(None)).with_servers(docs()), NO_CAPS);
         let v = parse(&c.new_session("/work").line);
-        assert_eq!(v["params"], json!({"cwd": "/work", "mcpServers": []}));
+        assert_eq!(
+            v["params"],
+            json!({"cwd": "/work", "mcpServers": [], "_meta": {"claudeCode": {"options": {"forwardSubagentText": true}}}})
+        );
         assert!(c.servers_dropped());
         let mut c = initialized(client(branch_journal(None)).with_servers(docs()), ALL_CAPS);
         let v = parse(&c.new_session("/work").line);
@@ -2166,7 +2206,7 @@ mod tests {
         assert_eq!(method(&v), "session/resume");
         assert_eq!(
             v["params"],
-            json!({"sessionId": "sess-1", "cwd": "/work", "mcpServers": [], "additionalDirectories": ["/extra"]})
+            json!({"sessionId": "sess-1", "cwd": "/work", "mcpServers": [], "additionalDirectories": ["/extra"], "_meta": {"claudeCode": {"options": {"forwardSubagentText": true}}}})
         );
         let done = c.feed(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"modes\":{}}}\n");
         assert_eq!(done[0].kind, RequestKind::ResumeSession);

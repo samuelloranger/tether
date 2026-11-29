@@ -467,10 +467,20 @@ pub fn build(chats: &mut Chats, now: Duration, out: &mut Out) -> ChatScreen {
         need: Vec::new(),
         diffs: &mut chats.diff_counts,
     };
-    screen.rows = rows::build(s, &mut ctx);
+    let opened = chats
+        .subagent_open
+        .as_deref()
+        .and_then(|id| rows::launch(state, id));
+    if let Some((item_id, call)) = opened {
+        screen.rows = rows::build_subagent(s, item_id, call, &mut ctx);
+        screen.subagent = Some((call.subagent_title(), rows::subagent_subtitle(s, call)));
+    } else {
+        screen.rows = rows::build(s, &mut ctx);
+    }
     (screen.queued, screen.queued_keys) = rows::queued(s);
     if !s.has_ended() {
         screen.tasks = rows::tasks(s);
+        screen.subagents = rows::subagents(s);
         let wall = unix_now();
         screen.workflows = s
             .running_workflows()

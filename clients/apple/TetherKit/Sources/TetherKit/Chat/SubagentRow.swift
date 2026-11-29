@@ -9,6 +9,7 @@ struct SubagentRow: View {
   let toggle: () -> Void
 
   @State private var openChildren: Set<String>
+  @Environment(\.chatOpenSubagent) private var openChat
   @State private var briefOpen: Bool
 
   init(call: ChatToolCall, cwd: String, expanded: Bool, toggle: @escaping () -> Void) {
@@ -50,9 +51,22 @@ struct SubagentRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Button(action: toggle) { header }
-        .buttonStyle(.plain)
-        .disabled(!expandable)
+      HStack(spacing: 0) {
+        Button(action: toggle) { header }
+          .buttonStyle(.plain)
+          .disabled(!expandable)
+        if let openChat {
+          Button { openChat(call.id) } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.chat(.caption2).weight(.semibold))
+              .foregroundStyle(TetherColors.textFaint)
+              .frame(width: 32, height: 32)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Open subagent chat")
+          .accessibilityIdentifier("subagentOpenChat")
+        }
+      }
       if expanded && expandable { detail }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

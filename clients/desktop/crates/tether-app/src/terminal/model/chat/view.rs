@@ -68,6 +68,8 @@ pub enum EntryBody {
         open: bool,
         /// A command the agent sent to the background that is still running.
         background: bool,
+        /// A subagent's launch row: it can open the subagent's own chat.
+        chat: bool,
     },
     Resolved {
         title: String,
@@ -537,6 +539,10 @@ pub struct ChatScreen {
     /// Per queued line: the held message's key while a send-now is possible, else empty.
     pub queued_keys: Vec<String>,
     pub tasks: Vec<TaskView>,
+    /// The subagents still working, as chips under the header; the key is the launch call.
+    pub subagents: Vec<TaskView>,
+    /// Set while a subagent's chat replaces the transcript: its title and its muted line.
+    pub subagent: Option<(String, String)>,
     pub workflows: Vec<WorkflowStripView>,
     pub workflow: Option<WorkflowSheetView>,
     pub follow_seq: u64,

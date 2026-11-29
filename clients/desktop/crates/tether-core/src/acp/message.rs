@@ -212,6 +212,8 @@ pub enum Update {
     AgentMessage {
         text: String,
         message_id: Option<String>,
+        /// The launch call of the subagent that wrote it.
+        parent_id: Option<String>,
     },
     AgentImage {
         image: ImageRef,
@@ -219,6 +221,7 @@ pub enum Update {
     },
     AgentThought {
         text: String,
+        parent_id: Option<String>,
     },
     SubagentSpawned {
         session_id: String,
@@ -472,6 +475,12 @@ fn decode_result(result: &Json) -> AcpResult {
     }
 }
 
+fn parent_tool_use_id(update: &Json) -> Option<String> {
+    object(update.get("_meta"))
+        .and_then(|m| object(m.get("claudeCode")))
+        .and_then(|m| string(m.get("parentToolUseId")))
+}
+
 fn decode_update(update: &Json, images: Option<&dyn ImageSink>) -> Update {
     let kind = string(update.get("sessionUpdate")).unwrap_or_default();
     let unknown = || Update::Unknown { kind: kind.clone() };
@@ -497,6 +506,7 @@ fn decode_update(update: &Json, images: Option<&dyn ImageSink>) -> Update {
                 Some(text) => Update::AgentMessage {
                     text,
                     message_id: string(update.get("messageId")),
+                    parent_id: parent_tool_use_id(update),
                 },
                 None => unknown(),
             }
@@ -507,7 +517,10 @@ fn decode_update(update: &Json, images: Option<&dyn ImageSink>) -> Update {
                 return unknown();
             }
             match content_text(update.get("content")) {
-                Some(text) => Update::AgentThought { text },
+                Some(text) => Update::AgentThought {
+                    text,
+                    parent_id: parent_tool_use_id(update),
+                },
                 None => unknown(),
             }
         }

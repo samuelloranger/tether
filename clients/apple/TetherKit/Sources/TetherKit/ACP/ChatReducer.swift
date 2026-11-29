@@ -21,6 +21,14 @@ struct ChatSubagent: Codable, Equatable, Sendable {
   }
 }
 
+/// One step of a subagent's own chat, in arrival order: its prose, its reasoning, and its tool
+/// calls (by id; the calls themselves live in `ChatToolCall.children`).
+enum ChatSubagentEntry: Codable, Equatable, Sendable {
+  case message(text: String, messageId: String?)
+  case thought(text: String)
+  case tool(id: String)
+}
+
 struct ChatToolCall: Codable, Equatable, Sendable {
   var id: String
   var title: String
@@ -47,6 +55,8 @@ struct ChatToolCall: Codable, Equatable, Sendable {
   var terminalData: String?
   /// A `Workflow` launch: its end is only known from the host (see `ChatWorkflowTracker`).
   var isWorkflow: Bool?
+  /// A launch row's own chat; nil on rows from before subagent text was forwarded.
+  var log: [ChatSubagentEntry]?
 
   init(_ fields: ACPToolFields) {
     id = fields.id
@@ -120,6 +130,20 @@ struct ChatToolCall: Codable, Equatable, Sendable {
   var displayTitle: String {
     kind == .execute && status == .pending && title == "Terminal" && (terminalData ?? "").isEmpty
       ? Self.writingCommand : title
+  }
+
+  /// Appends a step to a launch row's chat; a chunk of the same message or reasoning extends the last one.
+  mutating func appendLog(_ entry: ChatSubagentEntry) {
+    var entries = log ?? []
+    switch (entries.last, entry) {
+    case let (.message(existing, existingId)?, .message(text, messageId)) where existingId == messageId:
+      entries[entries.count - 1] = .message(text: existing + text, messageId: messageId)
+    case let (.thought(existing)?, .thought(text)):
+      entries[entries.count - 1] = .thought(text: existing + text)
+    default:
+      entries.append(entry)
+    }
+    log = entries
   }
 
   var subagentTitle: String {
@@ -291,6 +315,15 @@ struct ChatState: Codable, Equatable, Sendable {
       return "\(call.subagentTitle) \u{00B7} \(latest.displayTitle)"
     }
     return nil
+  }
+
+  /// Subagents still at work, oldest first. Pass the host-corrected items (`ChatSessionModel.displayItems`):
+  /// a background launch completes at once, and only the host knows when its run ends.
+  static func activeSubagents(in items: [ChatItem]) -> [ChatToolCall] {
+    items.compactMap {
+      guard case let .tool(call) = $0.kind, call.subagent != nil, call.isActive else { return nil }
+      return call
+    }
   }
 
   /// Background commands still running, oldest first, including a subagent's.
@@ -593,6 +626,10 @@ enum ChatReducer {
       } else {
         append(.thought(text: text), to: &state)
       }
+    case let .subagentMessage(text, messageId, parentId):
+      appendLog(.message(text: text, messageId: messageId), toLaunch: launchIndex(for: parentId, in: state), in: &state)
+    case let .subagentThought(text, parentId):
+      appendLog(.thought(text: text), toLaunch: launchIndex(for: parentId, in: state), in: &state)
     case let .subagentSpawned(sessionId, name, task, spawnState):
       startQueued(in: &state)
       startAgentTurn(in: &state)
@@ -861,6 +898,16 @@ enum ChatReducer {
   private static func nest(_ child: ChatToolCall, under index: Int, in state: inout ChatState) {
     guard case var .tool(call) = state.items[index].kind else { return }
     call.children.append(child)
+    call.appendLog(.tool(id: child.id))
+    state.items[index].kind = .tool(call)
+  }
+
+  /// A subagent's prose without a known launch row is dropped: it never reads as the main agent's.
+  private static func appendLog(_ entry: ChatSubagentEntry, toLaunch index: Int?, in state: inout ChatState) {
+    guard let index, case var .tool(call) = state.items[index].kind else { return }
+    startQueued(in: &state)
+    startAgentTurn(in: &state)
+    call.appendLog(entry)
     state.items[index].kind = .tool(call)
   }
 
@@ -893,6 +940,7 @@ enum ChatReducer {
       else { continue }
       for orphan in orphans where !call.children.contains(where: { $0.id == orphan.id }) {
         call.children.append(orphan)
+        call.appendLog(.tool(id: orphan.id))
       }
       kept[index].kind = .tool(call)
       state.items = kept
@@ -941,18 +989,21 @@ enum ChatReducer {
   }
 
   /// An update that names its session. A session the chat knows nothing about is the chat itself
-  /// (a load replay against a new id); a spawned child's tools nest under its row and its
-  /// narration stays out of the main transcript.
+  /// (a load replay against a new id); a spawned child's tools and narration go to its row.
   private static func applyScoped(_ update: ACPUpdate, sessionId: String, to chat: inout ChatState) {
     switch update {
     case .subagentSpawned, .subagentState:
       apply(update, to: &chat)
     default:
-      guard launchIndex(forChildSession: sessionId, in: chat) != nil else {
+      guard let launch = launchIndex(forChildSession: sessionId, in: chat) else {
         apply(update, to: &chat)
         return
       }
       switch update {
+      case let .agentMessage(text, messageId):
+        appendLog(.message(text: text, messageId: messageId), toLaunch: launch, in: &chat)
+      case let .agentThought(text):
+        appendLog(.thought(text: text), toLaunch: launch, in: &chat)
       case let .toolCall(fields), let .toolCallUpdate(fields):
         var scoped = fields
         scoped.childSessionId = sessionId

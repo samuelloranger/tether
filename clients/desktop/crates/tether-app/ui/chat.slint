@@ -29,6 +29,8 @@ export struct ChatEntryVm {
     expandable: bool,
     open: bool,
     background: bool,
+    // A subagent's launch row: it offers "Open chat".
+    chat: bool,
     markdown: [MdItemVm],
     selectable: bool,
     md-kind: int,
@@ -289,6 +291,11 @@ export global ChatVm {
     in property <[ChatRowVm]> rows;
     in property <[QueuedVm]> queued;
     in property <[ChatTaskVm]> tasks;
+    // The subagents still working (key = launch call) and, while one's chat is open, its header.
+    in property <[ChatTaskVm]> subagents;
+    in property <bool> sub-open;
+    in property <string> sub-title;
+    in property <string> sub-subtitle;
     in property <[ChatWorkflowVm]> workflows;
     in property <int> follow-seq;
     in property <string> notice;
@@ -435,6 +442,8 @@ export global ChatVm {
     callback toggle(string);
     callback card-action(string, string, string);
     callback task-open(string);
+    callback subagent-open(string);
+    callback subagent-close();
     callback workflow-open(string);
     callback close-workflow();
     callback open-link(string);
@@ -1066,6 +1075,19 @@ component Entry inherits Rectangle {
                         width: badge-text.preferred-width + 12px;
                         height: badge-text.preferred-height + 4px;
                         badge-text := Text { x: 6px; y: 2px; text: "background"; font-size: 11px; color: Tokens.text-secondary; }
+                    }
+                }
+                if root.e.kind == 0 && root.e.chat: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        background: open-touch.has-hover ? Tokens.raised.brighter(0.12) : Tokens.raised;
+                        border-radius: 9px;
+                        width: open-text.preferred-width + 14px;
+                        height: open-text.preferred-height + 6px;
+                        accessible-role: button;
+                        accessible-label: "Open chat";
+                        open-text := Text { x: 7px; y: 3px; text: "Open chat"; font-size: 11px; color: Tokens.text-secondary; }
+                        open-touch := TouchArea { mouse-cursor: pointer; clicked => { ChatVm.subagent-open(root.e.key); } }
                     }
                 }
                 if root.e.kind == 8 && root.e.removed > 0: Text { text: root.e.removed + " failed"; font-size: 11.5px; color: Tokens.danger; vertical-alignment: center; }
@@ -2249,6 +2271,66 @@ component WorkflowStrip inherits Rectangle {
     }
 }
 
+// The subagents still working, as one row of chips under the header; a click opens the chat.
+component SubagentStrip inherits Rectangle {
+    background: Tokens.background;
+    height: 36px;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.border; }
+    Flickable {
+        content-width: chips.preferred-width;
+        content-height: self.height;
+        chips := HorizontalLayout {
+            padding-left: max(16px, (root.width - ChatStyle.column) / 2);
+            padding-right: 16px;
+            spacing: 6px;
+            alignment: start;
+            for t in ChatVm.subagents: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    width: min(chip-label.preferred-width + 44px, 220px);
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    background: chip-touch.has-hover ? Tokens.surface-hover : Tokens.surface;
+                    animate background { duration: Motion.fast; easing: ease-out; }
+                    accessible-role: button;
+                    accessible-label: "Subagent running: " + t.title;
+                    accessible-description: "Opens the subagent's chat";
+                    accessible-action-default => { ChatVm.subagent-open(t.key); }
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 10px;
+                        spacing: 4px;
+                        VerticalLayout { alignment: center; StepDot { state: 0; } }
+                        chip-label := Text { horizontal-stretch: 1; text: t.title; font-size: 12px; color: Tokens.text-secondary; overflow: elide; vertical-alignment: center; }
+                    }
+                    chip-touch := TouchArea { mouse-cursor: pointer; clicked => { ChatVm.subagent-open(t.key); } }
+                }
+            }
+        }
+    }
+}
+
+// A subagent's chat: back to the main chat, its title, and what it is doing.
+component SubagentHeader inherits Rectangle {
+    background: Tokens.surface;
+    height: 48px;
+    HorizontalLayout {
+        padding: 9px;
+        padding-left: 10px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; IconButton { flat: true; size: 30px; icon: @image-url("icons/back.svg"); tooltip: "Back · Esc"; clicked => { ChatVm.subagent-close(); } } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: ChatVm.sub-title; font-size: 14px; font-weight: 600; color: Tokens.text; overflow: elide; }
+            Text { text: ChatVm.sub-subtitle; font-size: 11.5px; color: Tokens.text-faint; overflow: elide; }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.border; }
+}
+
 component BottomBar inherits Rectangle {
     background: Tokens.background;
     height: col.preferred-height;
@@ -2308,7 +2390,9 @@ export component ChatPane inherits Rectangle {
     // Keys belong to the composer, never the PTY behind it.
     TouchArea { clicked => { ChatSelection.clear(); } }
     VerticalLayout {
-        if ChatVm.parent-title != "": Rectangle { height: 44px; background: Tokens.surface;
+        if ChatVm.sub-open: SubagentHeader { }
+        if !ChatVm.sub-open && ChatVm.subagents.length > 0: SubagentStrip { }
+        if !ChatVm.sub-open && ChatVm.parent-title != "": Rectangle { height: 44px; background: Tokens.surface;
             HorizontalLayout { padding-left: 20px; padding-right: 20px; spacing: 8px;
                 Text { text: ChatVm.parent-context != "" ? "Earlier context copied · branched from" : "Branched from"; color: Tokens.text-faint; font-size: 12px; vertical-alignment: center; }
                 SmallAction { text: ChatVm.parent-title; enabled: ChatVm.parent-available; clicked => { ChatVm.parent(); } }
@@ -2330,7 +2414,7 @@ export component ChatPane inherits Rectangle {
                     padding-left: max(20px, (scroll.visible-width - ChatStyle.column) / 2);
                     padding-right: max(20px, (scroll.visible-width - ChatStyle.column) / 2);
                     padding-top: 16px;
-                    padding-bottom: 32px + ChatVm.queued.length * 40px;
+                    padding-bottom: 32px + (ChatVm.sub-open ? 0 : ChatVm.queued.length) * 40px;
                     spacing: 12px;
                     alignment: start;
                     if root.parent-open && ChatVm.parent-context != "": VerticalLayout { spacing: 8px;
@@ -2363,7 +2447,7 @@ export component ChatPane inherits Rectangle {
                 }
             }
         }
-        BottomBar { }
+        if !ChatVm.sub-open: BottomBar { }
     }
 }
 

@@ -190,9 +190,11 @@ fn entry_vm(e: &Entry) -> ChatEntryVm {
             expandable,
             open,
             background,
+            chat,
         } => {
             vm.kind = 0;
             vm.background = *background;
+            vm.chat = *chat;
             vm.title = title.as_str().into();
             vm.subtitle = subtitle.as_str().into();
             vm.state = tool_state(*state);
@@ -912,6 +914,21 @@ pub fn apply(w: &crate::AppWindow, s: ChatScreen) {
     if vm.get_tasks().iter().ne(tasks.iter().cloned()) {
         vm.set_tasks(model(tasks));
     }
+    let subagents: Vec<ChatTaskVm> = s
+        .subagents
+        .iter()
+        .map(|t| ChatTaskVm {
+            key: t.key.as_str().into(),
+            title: t.title.as_str().into(),
+        })
+        .collect();
+    if vm.get_subagents().iter().ne(subagents.iter().cloned()) {
+        vm.set_subagents(model(subagents));
+    }
+    vm.set_sub_open(s.subagent.is_some());
+    let (sub_title, sub_subtitle) = s.subagent.clone().unwrap_or_default();
+    vm.set_sub_title(sub_title.into());
+    vm.set_sub_subtitle(sub_subtitle.into());
     let workflows: Vec<ChatWorkflowVm> = s
         .workflows
         .iter()
@@ -1241,6 +1258,8 @@ pub fn wire(ui: &crate::AppWindow) {
         })
     });
     vm.on_task_open(|k| send(ChatMsg::OpenTool(k.into())));
+    vm.on_subagent_open(|k| send(ChatMsg::OpenSubagent(k.into())));
+    vm.on_subagent_close(|| send(ChatMsg::CloseSubagent));
     vm.on_workflow_open(|id| send(ChatMsg::OpenWorkflow(id.into())));
     vm.on_close_workflow(|| send(ChatMsg::CloseWorkflow));
     vm.on_open_link(|url| send(ChatMsg::OpenLink(url.into())));

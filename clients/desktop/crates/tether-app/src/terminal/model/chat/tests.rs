@@ -3494,3 +3494,57 @@ fn a_permission_title_that_does_not_name_the_file_gets_its_path_under_it() {
     assert_eq!(card.path, "README.md");
     assert!(card.always.is_none());
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_working_subagent_shows_as_a_chip_and_its_chat_replaces_the_transcript() {
+    use super::view::{EntryBody, RowBody};
+    let mut h = Harness::new();
+    h.chats.dev_sample("claude", t(h.now));
+    let now = t(h.now);
+    let session = h.chats.sessions.get_mut("sample").unwrap();
+    let mut state = session.state().clone();
+    super::devsample::subagent(&mut state);
+    session.dev_state(state, now);
+
+    let s = h.screen();
+    assert_eq!(s.subagents.len(), 2);
+    assert_eq!(s.subagents[0].title, "Find where the retry cap is read");
+    assert!(s.subagent.is_none());
+    let opens = s
+        .rows
+        .iter()
+        .filter_map(|r| match &r.body {
+            RowBody::Tools(e) => Some(e),
+            _ => None,
+        })
+        .flatten()
+        .filter(|e| matches!(e.body, EntryBody::Tool { chat: true, .. }))
+        .count();
+    assert_eq!(opens, 2, "each launch row offers Open chat");
+
+    let key = s.subagents[0].key.clone();
+    h.msg(ChatMsg::OpenSubagent(key));
+    let s = h.screen();
+    let (title, subtitle) = s.subagent.clone().unwrap();
+    assert_eq!(title, "Find where the retry cap is read");
+    assert_eq!(subtitle, "haiku \u{00B7} running");
+    assert!(
+        matches!(s.rows[0].body, RowBody::User { .. }),
+        "the brief leads"
+    );
+    assert!(
+        s.rows
+            .iter()
+            .any(|r| matches!(r.body, RowBody::Thought { .. }))
+    );
+    assert!(
+        s.rows
+            .iter()
+            .any(|r| matches!(r.body, RowBody::Markdown { .. }))
+    );
+    assert!(matches!(s.rows.last().unwrap().body, RowBody::Working(_)));
+
+    h.msg(ChatMsg::Escape);
+    assert!(h.screen().subagent.is_none());
+}
