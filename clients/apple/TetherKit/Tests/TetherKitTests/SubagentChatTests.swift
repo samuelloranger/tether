@@ -61,6 +61,20 @@ final class SubagentChatTests: XCTestCase {
     XCTAssertEqual(call(state)?.log, [.tool(id: "inner"), .message(text: "deep", messageId: "m")])
   }
 
+  func test_a_background_subagents_text_after_the_turn_marks_the_agent_at_work() {
+    // The cost report ends a turn the agent started on its own.
+    let turnEnd = ACPUpdate.usage(used: 1, size: 10, cost: ChatCost(amount: 0.01, currency: "USD"), modelId: nil)
+    var session = ACPResult()
+    session.sessionId = "s1"
+    let live = ChatReducer.reduce(ChatState(), .message(.response(id: .int(1), result: session)))
+    var state = reduce(launch(background: true, status: .completed) + [turnEnd], from: live)
+    XCTAssertEqual(state.turn, .idle)
+    state = reduce([.subagentMessage(text: "still going", messageId: "m", parentId: "a")], from: state)
+    XCTAssertEqual(state.turn, .working)
+    state = reduce([turnEnd, .subagentMessage(text: "stray", messageId: "x", parentId: "missing")], from: state)
+    XCTAssertEqual(state.turn, .idle, "dropped text changes nothing")
+  }
+
   func test_prose_for_an_unknown_launch_is_dropped() {
     let state = reduce([.subagentMessage(text: "stray", messageId: "m", parentId: "missing")])
     XCTAssertTrue(state.items.isEmpty)

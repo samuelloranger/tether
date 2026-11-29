@@ -786,7 +786,8 @@ fn subagent(s: &Session, call: &ToolCall, key: &str, ctx: &mut RowCtx<'_>, out: 
             expandable,
             open,
             background: false,
-            chat: true,
+            // Only a top-level launch opens a chat; a nested one lives inside its parent's.
+            chat: launch_call(s.state(), key).is_some(),
         },
     });
     if !open {

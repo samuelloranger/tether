@@ -71,6 +71,8 @@ struct SubagentChatView: View {
       }
     }
     .background(TetherColors.background.ignoresSafeArea())
+    // A nested subagent lives inside its parent's chat; its row has no chat of its own to open.
+    .environment(\.chatOpenSubagent, nil)
     .presentationDetents([.large])
     .presentationDragIndicator(.visible)
     .presentationBackground(TetherColors.background)

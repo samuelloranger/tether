@@ -1577,7 +1577,14 @@ fn launch_index(parent_id: &str, state: &ChatState) -> Option<usize> {
 /// never shown as the main assistant's.
 fn log_subagent_text(at: Option<usize>, entry: SubagentEntry, state: &mut ChatState) {
     let Some(at) = at else { return };
-    let ItemKind::Tool(call) = &mut state.items[at].kind else {
+    let row = state.items[at].id;
+    // Like the subagent's tool calls: its output means the agent is at work.
+    start_queued(state);
+    begin_agent_turn(state);
+    let Some(item) = state.items.iter_mut().find(|i| i.id == row) else {
+        return;
+    };
+    let ItemKind::Tool(call) = &mut item.kind else {
         return;
     };
     match (call.log.last_mut(), &entry) {
@@ -3301,6 +3308,23 @@ mod subagent_tests {
             2,
             "no report for background runs"
         );
+    }
+
+    #[test]
+    fn a_background_subagents_text_after_the_turn_marks_the_agent_at_work() {
+        let mut s = ChatState {
+            awaiting_session: false,
+            ..ChatState::default()
+        };
+        launch(&mut s, "L");
+        s.turn = Turn::Idle;
+        s.agent_started = false;
+        sub_text(&mut s, "agent_message_chunk", "still going", "L", Some("m"));
+        assert_eq!(s.turn, Turn::Working);
+        s.turn = Turn::Idle;
+        s.agent_started = false;
+        sub_text(&mut s, "agent_message_chunk", "stray", "missing", Some("x"));
+        assert_eq!(s.turn, Turn::Idle, "dropped text changes nothing");
     }
 
     #[test]

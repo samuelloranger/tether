@@ -904,11 +904,13 @@ enum ChatReducer {
 
   /// A subagent's prose without a known launch row is dropped: it never reads as the main agent's.
   private static func appendLog(_ entry: ChatSubagentEntry, toLaunch index: Int?, in state: inout ChatState) {
-    guard let index, case var .tool(call) = state.items[index].kind else { return }
+    guard let index, case .tool = state.items[index].kind else { return }
+    let row = state.items[index].id
     startQueued(in: &state)
     startAgentTurn(in: &state)
+    guard let at = state.items.firstIndex(where: { $0.id == row }), case var .tool(call) = state.items[at].kind else { return }
     call.appendLog(entry)
-    state.items[index].kind = .tool(call)
+    state.items[at].kind = .tool(call)
   }
 
   /// OpenCode names a child session instead of a parent call; the task that launched it carries that
