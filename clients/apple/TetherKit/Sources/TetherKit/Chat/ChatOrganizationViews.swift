@@ -67,9 +67,11 @@ struct ChatPlanUsageView: View {
   let usage: ChatPlanUsage
   let loading: Bool
   let host: String
+  /// Opens a subscription's quota detail. The screen presents it: any presentation modifier inside the
+  /// drawer kept this block still while the panel slid.
+  var onSelect: (String) -> Void = { _ in }
   let onRefresh: () -> Void
   @Environment(\.dynamicTypeSize) private var size
-  @State private var selected: String?
   @ScaledMetric(relativeTo: .caption2) private var quotaWidth = 48.0
 
   var body: some View {
@@ -85,17 +87,12 @@ struct ChatPlanUsageView: View {
           .disabled(loading).accessibilityLabel("Refresh subscription usage")
         }
         ForEach(usage.subscriptions) { subscription in
-          Button { selected = subscription.id } label: {
+          Button { onSelect(subscription.id) } label: {
             row(subscription).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("quota-" + subscription.id)
           .accessibilityHint("Show quota limits and reset times")
-          .popover(isPresented: Binding(get: { selected == subscription.id }, set: { if !$0 { selected = nil } })) {
-            ChatQuotaDetailView(subscription: subscription, host: host, onClose: { selected = nil })
-              .presentationCompactAdaptation(.sheet)
-              .presentationDetents([.medium, .large])
-          }
         }
         if let provider = usage.subscriptions.first(where: { $0.usage?.isStale(now: timeline.date) == true }) ?? usage.subscriptions.first,
            let reading = provider.usage {
@@ -109,7 +106,7 @@ struct ChatPlanUsageView: View {
     #if DEBUG
     .onAppear {
       if let id = ProcessInfo.processInfo.environment["TETHER_DEBUG_QUOTA"], usage.subscriptions.contains(where: { $0.id == id }) {
-        selected = id
+        onSelect(id)
       }
     }
     #endif
@@ -184,7 +181,7 @@ private struct ChatQuotaBar: View {
   }
 }
 
-private struct ChatQuotaDetailView: View {
+struct ChatQuotaDetailView: View {
   let subscription: ChatUsageSubscription
   let host: String
   let onClose: () -> Void

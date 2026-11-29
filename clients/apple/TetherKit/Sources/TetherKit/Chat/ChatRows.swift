@@ -194,8 +194,7 @@ struct CompactionRow: View {
             Text(text).font(.chat(.caption))
               .foregroundStyle(compaction.status == .failed ? TetherColors.danger : TetherColors.textFaint)
             if summary != nil {
-              Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(.chat(.caption2).weight(.semibold)).foregroundStyle(TetherColors.textFaint)
+              DisclosureChevron(open: expanded)
             }
           }
           .multilineTextAlignment(.center).layoutPriority(1)
@@ -340,7 +339,7 @@ struct ThoughtRow: View {
       Button(action: toggle) {
         HStack(spacing: 4) {
           Text("Thinking").font(.chat(.footnote))
-          Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.chat(.caption2).weight(.semibold))
+          DisclosureChevron(open: expanded)
         }
         .foregroundStyle(TetherColors.textFaint)
         .contentShape(Rectangle())
@@ -351,6 +350,7 @@ struct ThoughtRow: View {
         ChatSelectableText(blocks: [.quote(AttributedString(text))], reading: false, selectable: selectable)
           .padding(.leading, 10)
           .overlay(alignment: .leading) { Rectangle().fill(TetherColors.border).frame(width: 2) }
+          .transition(.chatReveal)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,7 +385,7 @@ struct ToolGroupView: View, Equatable {
     VStack(spacing: 0) {
       if let toggleFold { foldRow(toggleFold) }
       if !folded {
-        ForEach(items, id: \.id) { item in row(item) }
+        ForEach(items, id: \.id) { item in row(item).chatArrival(id: item.id, lift: 6) }
       }
     }
     .background(alignment: .leading) {
@@ -403,8 +403,7 @@ struct ToolGroupView: View, Equatable {
       ToolRowLayout(dot: failed > 0 ? .failed : .done, title: summary, titleTint: TetherColors.textSecondary) {
         HStack(spacing: 8) {
           if failed > 0 { Text("\(failed) failed").font(.chat(.caption)).foregroundStyle(TetherColors.danger) }
-          Image(systemName: folded ? "chevron.right" : "chevron.down")
-            .font(.chat(.caption2).weight(.semibold)).foregroundStyle(TetherColors.textFaint)
+          DisclosureChevron(open: !folded)
         }
       }
       .contentShape(Rectangle())
@@ -458,6 +457,7 @@ enum ToolDot: Equatable {
 
 struct ToolDotView: View {
   let dot: ToolDot
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Group {
@@ -471,6 +471,7 @@ struct ToolDotView: View {
     }
     .frame(width: 7, height: 7)
     .frame(width: ToolRowMetrics.dotColumn)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: dot)
     .accessibilityHidden(true)
   }
 }
@@ -524,7 +525,7 @@ struct ToolCallRow: View {
       Button(action: open ?? toggle) { header }
         .buttonStyle(.plain)
         .disabled(!expandable)
-      if expanded && expandable && open == nil { detailView }
+      if expanded && expandable && open == nil { detailView.transition(.chatReveal) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
@@ -552,8 +553,7 @@ struct ToolCallRow: View {
         }
         statusGlyph
         if expandable {
-          Image(systemName: expanded && open == nil ? "chevron.down" : "chevron.right")
-            .font(.chat(.caption2).weight(.semibold)).foregroundStyle(TetherColors.textFaint.opacity(0.7))
+          DisclosureChevron(open: expanded && open == nil, tint: TetherColors.textFaint.opacity(0.7))
         }
       }
     }
@@ -638,7 +638,7 @@ struct PlanRow: View {
               .foregroundStyle(TetherColors.textFaint)
           }
           Spacer(minLength: 6)
-          Image(systemName: open ? "chevron.down" : "chevron.right").font(.chat(.caption2).weight(.semibold))
+          DisclosureChevron(open: open, tint: TetherColors.textSecondary)
         }
         .foregroundStyle(TetherColors.textSecondary)
         .padding(.vertical, 5)
@@ -667,15 +667,11 @@ struct PlanRow: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  @ViewBuilder private func glyph(_ status: String) -> some View {
-    switch status {
-    case "completed":
-      Image(systemName: "checkmark.circle.fill").foregroundStyle(TetherColors.textFaint)
-    case "in_progress":
-      Image(systemName: "circle.lefthalf.filled").foregroundStyle(TetherColors.textPrimary)
-    default:
-      Image(systemName: "circle").foregroundStyle(TetherColors.textFaint)
-    }
+  private func glyph(_ status: String) -> some View {
+    Image(systemName: status == "completed" ? "checkmark.circle.fill" : status == "in_progress" ? "circle.lefthalf.filled" : "circle")
+      .foregroundStyle(status == "in_progress" ? TetherColors.textPrimary : TetherColors.textFaint)
+      .contentTransition(.symbolEffect(.replace))
+      .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: status)
   }
 }
 
