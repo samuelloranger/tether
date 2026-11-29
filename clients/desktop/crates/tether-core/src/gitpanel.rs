@@ -720,13 +720,17 @@ impl GitPanel {
                 let mut detail = detail;
                 if let Some(d) = detail.as_mut() {
                     if !asked {
-                        if let Some(c) = self
+                        let grafted = self
                             .merge_methods
                             .as_ref()
-                            .filter(|c| Some(&c.top) == top.as_ref())
-                        {
-                            d.methods = c.methods.clone();
-                        }
+                            .filter(|c| Some(&c.top) == top.as_ref());
+                        let Some(c) = grafted else {
+                            // The entry was dropped or replaced while this load was in
+                            // flight: ask again with the methods rather than show none.
+                            self.fetch_pr_detail(now, fx);
+                            return;
+                        };
+                        d.methods = c.methods.clone();
                     } else if !d.methods.is_empty()
                         && let Some(top) = top
                     {
@@ -761,6 +765,8 @@ impl GitPanel {
                         page.detail = page.detail.as_ref().map(PrDetail::marked_merged);
                     }
                     Err(message) => {
+                        // Branch-protection refusals can match too; that only costs a harmless
+                        // cache drop.
                         if message.to_lowercase().contains("not allowed") {
                             self.merge_methods = None;
                         }
@@ -2397,6 +2403,40 @@ mod tests {
         assert_eq!(
             p.pr_page().unwrap().detail.as_ref().unwrap().methods,
             [MergeMethod::Rebase]
+        );
+    }
+
+    #[test]
+    fn a_warm_load_whose_cache_vanished_in_flight_asks_again() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        run(&mut p, GitMsg::Back, sec(5));
+        let fx = run(&mut p, GitMsg::Row(0), sec(5));
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        assert!(!with_methods);
+        p.merge_methods = None;
+        let fx = run(
+            &mut p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(MergeGate::Ready, &[])),
+            }),
+            sec(6),
+        );
+        assert!(
+            matches!(
+                fx[0],
+                GitFx::Run(GitJob::PrDetail {
+                    with_methods: true,
+                    ..
+                })
+            ),
+            "{fx:?}"
         );
     }
 }

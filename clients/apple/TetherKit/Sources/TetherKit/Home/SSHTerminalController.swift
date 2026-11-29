@@ -1039,12 +1039,18 @@ public final class SSHTerminalController {
       "Merging #\(pullRequest.number)…",
       "gh pr merge \(pullRequest.number) \(method.flag) 2>&1 || printf '\\n\(marker)'",
       reload: [.pullRequests],
-      rejecting: { cwd, output in
+      rejecting: { _, output in
         guard output.contains(marker) else { return nil }
         // gh says "... are not allowed on this repository" when the cached methods are stale.
-        if output.lowercased().contains("not allowed") { self.mergeMethodCache[cwd] = nil }
+        // Branch-protection refusals can match too; that only costs a harmless cache drop.
+        // Every entry goes: another directory of the same repository shares the setting, and
+        // the cache is keyed by directory, not by repository.
+        if output.lowercased().contains("not allowed") { self.mergeMethodCache.removeAll() }
+        // The status line is a single-line capsule: first non-empty line, like gh's own summary.
         return output.replacingOccurrences(of: marker, with: "")
-          .trimmingCharacters(in: .whitespacesAndNewlines)
+          .split(whereSeparator: \.isNewline)
+          .map { $0.trimmingCharacters(in: .whitespaces) }
+          .first { !$0.isEmpty } ?? ""
       })
     return merged
   }

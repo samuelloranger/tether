@@ -134,4 +134,43 @@ final class PullRequestMergeMethodsCacheTests: XCTestCase {
     _ = await controller.loadPullRequestDetail(pullRequest)
     XCTAssertEqual(execs(ops, containing: "gh repo view"), 2)
   }
+
+  func test_a_refusal_drops_every_directory_of_the_repository() async {
+    let ops = FakeOps()
+    let pr = prJSON, repo = repoJSON
+    ops.execResult = { command in
+      let cwd = command.contains("/repo/b") ? "/repo/b" : "/repo/a"
+      if command.contains("gh pr merge") {
+        return "P\(cwd)\u{1C}Squash merges are not allowed on this repository.\n__TETHER_MERGE_FAILED__"
+      }
+      return "P\(cwd)\u{1C}\(pr)" + (command.contains("gh repo view") ? "\u{1E}\(repo)" : "")
+    }
+    let controller = makeController(folder: "/repo/a", ops: ops)
+    _ = await controller.loadPullRequestDetail(pullRequest)
+    controller.setGitTarget(.folder("/repo/b"))
+    _ = await controller.loadPullRequestDetail(pullRequest)
+    XCTAssertEqual(execs(ops, containing: "gh repo view"), 2)
+    _ = await controller.mergePullRequest(pullRequest, method: .squash)
+    controller.setGitTarget(.folder("/repo/a"))
+    _ = await controller.loadPullRequestDetail(pullRequest)
+    XCTAssertEqual(execs(ops, containing: "gh repo view"), 3, "the other directory refetches too")
+  }
+
+  func test_a_multi_line_refusal_shows_its_first_line_only() async {
+    let ops = makeOps(mergeOutput: "\nfirst problem\nsecond line\n__TETHER_MERGE_FAILED__")
+    let controller = makeController(folder: "/repo", ops: ops)
+    _ = await controller.mergePullRequest(pullRequest, method: .squash)
+    XCTAssertEqual(controller.gitActionMessage, "first problem")
+  }
+
+  func test_an_empty_pr_payload_with_a_valid_repo_payload_is_empty_and_not_cached() async {
+    let ops = FakeOps()
+    let repo = repoJSON
+    ops.execResult = { _ in "P/repo\u{1C}\u{1E}\(repo)" }
+    let controller = makeController(folder: "/repo", ops: ops)
+    let detail = await controller.loadPullRequestDetail(pullRequest)
+    XCTAssertEqual(detail, .empty)
+    _ = await controller.loadPullRequestDetail(pullRequest)
+    XCTAssertEqual(execs(ops, containing: "gh repo view"), 2)
+  }
 }
