@@ -152,12 +152,21 @@ pub fn untracked_diff_command(top: &RepoDir, relative: &str) -> Option<String> {
     })
 }
 
-pub fn pr_detail_command(dir: &RepoDir, number: u64) -> String {
-    wrap(&format!(
-        "cd {} && {{ gh pr view {number} --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null; \
-         printf '\\036'; gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed 2>/dev/null; }}",
-        dir.q()
-    ))
+/// `with_methods` adds `gh repo view`, run beside `gh pr view` rather than after it. The
+/// caller leaves it out once it holds the repository's methods: they rarely change.
+pub fn pr_detail_command(dir: &RepoDir, number: u64, with_methods: bool) -> String {
+    let pr = format!(
+        "gh pr view {number} --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
+    );
+    let script = if with_methods {
+        format!(
+            "r=$(mktemp); gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed >\"$r\" 2>/dev/null & \
+             {pr}; wait; printf '\\036'; cat \"$r\"; rm -f \"$r\""
+        )
+    } else {
+        pr
+    };
+    wrap(&format!("cd {} && {{ {script}; }}", dir.q()))
 }
 
 pub fn pr_diff_command(dir: &RepoDir, number: u64) -> String {
@@ -1536,6 +1545,50 @@ diff --git a/Sources/App.swift b/Sources/App.swift\n@@ -1,1 +1,1 @@\n-a\n+b";
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 
+    /// The detail command with a stand-in `gh` whose repo half is the slow one.
+    #[cfg(unix)]
+    #[test]
+    fn the_detail_command_runs_both_reads_and_the_warm_form_only_the_pr_view() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let log = bin.path().join("calls");
+        let gh = bin.path().join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\necho \"$1 $2\" >> {}\ncase \"$1\" in\n\
+                 repo) sleep 0.2; echo '{{\"squashMergeAllowed\":true}}' ;;\n\
+                 pr) echo '{{\"state\":\"OPEN\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"isDraft\":false}}' ;;\n\
+                 esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let dir = RepoDir::new(repo.path().to_str().unwrap()).unwrap();
+        let run = |with_methods| {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(pr_detail_command(&dir, 7, with_methods))
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            parse_pr_detail(&unwrap_output(&String::from_utf8(out.stdout).unwrap()).0).unwrap()
+        };
+        assert_eq!(run(true).methods, [MergeMethod::Squash]);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().count(), 2, "{calls}");
+        std::fs::remove_file(&log).unwrap();
+        assert!(run(false).methods.is_empty());
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "pr view");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_host_without_a_temporary_file_says_so() {
@@ -1793,7 +1846,8 @@ diff --git a/Sources/App.swift b/Sources/App.swift\n@@ -1,1 +1,1 @@\n-a\n+b";
         for command in [
             workspace_command(&dir),
             pull_requests_command(&dir),
-            pr_detail_command(&dir, 7),
+            pr_detail_command(&dir, 7, true),
+            pr_detail_command(&dir, 7, false),
             pr_diff_command(&dir, 7),
             merge_command(&dir, 7, MergeMethod::Squash),
             commit_command(&dir, "abc1234").unwrap(),

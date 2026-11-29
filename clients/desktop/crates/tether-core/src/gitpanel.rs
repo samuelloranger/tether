@@ -54,6 +54,8 @@ pub enum GitJob {
     PrDetail {
         req: u64,
         number: u64,
+        /// False when the panel already holds this repository's merge methods.
+        with_methods: bool,
     },
     PrDiff {
         req: u64,
@@ -216,9 +218,22 @@ struct PrPage {
     pr: PullRequest,
     detail: Option<PrDetail>,
     loading: Option<u64>,
+    /// Whether the load in flight asked the host for the merge methods.
+    with_methods: bool,
     missing: bool,
     merge: Merge,
     fetched: Duration,
+}
+
+/// How long a repository's allowed merge methods are trusted; a merge the host refuses as
+/// "not allowed" drops them sooner.
+pub const MERGE_METHODS_TTL: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedMethods {
+    top: String,
+    methods: Vec<MergeMethod>,
+    at: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +268,8 @@ pub struct GitPanel {
     doc: Option<Doc>,
     toast: Option<String>,
     last_refresh: Option<Duration>,
+    // One repository's methods at a time, so another's never stand in for it.
+    merge_methods: Option<CachedMethods>,
 }
 
 impl GitPanel {
@@ -506,6 +523,7 @@ impl GitPanel {
                     pr,
                     detail: None,
                     loading: None,
+                    with_methods: false,
                     missing: false,
                     merge: Merge::Idle,
                     fetched: now,
@@ -558,7 +576,22 @@ impl GitPanel {
         page.fetched = now;
         page.missing = false;
         let number = page.pr.number;
-        fx.push(GitFx::Run(GitJob::PrDetail { req, number }));
+        let top = self.workspace.as_ref().map(|w| w.top.as_str());
+        let held = match (&self.merge_methods, top) {
+            (Some(c), Some(top))
+                if c.top == top && now.saturating_sub(c.at) < MERGE_METHODS_TTL =>
+            {
+                true
+            }
+            _ => false,
+        };
+        let Some(page) = self.pr_page() else { return };
+        page.with_methods = !held;
+        fx.push(GitFx::Run(GitJob::PrDetail {
+            req,
+            number,
+            with_methods: !held,
+        }));
     }
 
     fn review_pr(&mut self, fx: &mut Vec<GitFx>) {
@@ -681,6 +714,25 @@ impl GitPanel {
                 }
                 page.loading = None;
                 page.fetched = now;
+                let asked = page.with_methods;
+                let mut detail = detail;
+                if let Some(d) = detail.as_mut() {
+                    if !asked {
+                        if let Some(c) = &self.merge_methods {
+                            d.methods = c.methods.clone();
+                        }
+                    } else if !d.methods.is_empty()
+                        && let Some(top) = self.workspace.as_ref().map(|w| w.top.clone())
+                    {
+                        // An unreadable `gh repo view` yields none and is not remembered.
+                        self.merge_methods = Some(CachedMethods {
+                            top,
+                            methods: d.methods.clone(),
+                            at: now,
+                        });
+                    }
+                }
+                let Some(page) = self.pr_page() else { return };
                 match detail {
                     Some(detail) => {
                         page.detail = Some(detail);
@@ -702,7 +754,13 @@ impl GitPanel {
                         page.merge = Merge::Idle;
                         page.detail = page.detail.as_ref().map(PrDetail::marked_merged);
                     }
-                    Err(message) => page.merge = Merge::Failed(message),
+                    Err(message) => {
+                        if message.to_lowercase().contains("not allowed") {
+                            self.merge_methods = None;
+                        }
+                        let Some(page) = self.pr_page() else { return };
+                        page.merge = Merge::Failed(message);
+                    }
                 }
                 if merged {
                     self.last_refresh = None;
@@ -1386,7 +1444,7 @@ mod tests {
     fn open_pr(p: &mut GitPanel, d: PrDetail) {
         run(p, GitMsg::SetTab(GitTab::PullRequests), T0);
         let fx = run(p, GitMsg::Row(0), T0);
-        let GitFx::Run(GitJob::PrDetail { req, number }) = fx[0].clone() else {
+        let GitFx::Run(GitJob::PrDetail { req, number, .. }) = fx[0].clone() else {
             panic!("{fx:?}");
         };
         assert_eq!(number, 7);
@@ -2239,5 +2297,67 @@ mod tests {
             "Couldn't read this pull request from the host."
         );
         assert!(pr_detail_result(Ok("nope\n__TETHER_RC__1".into())).is_none());
+    }
+
+    fn reopen_pr(p: &mut GitPanel, now: Duration) -> bool {
+        run(p, GitMsg::Back, now);
+        let fx = run(p, GitMsg::Row(0), now);
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        run(
+            p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(
+                    MergeGate::Ready,
+                    if with_methods {
+                        &[MergeMethod::Squash]
+                    } else {
+                        &[]
+                    },
+                )),
+            }),
+            now,
+        );
+        with_methods
+    }
+
+    #[test]
+    fn merge_methods_are_read_once_then_reused_until_expiry() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        assert!(!reopen_pr(&mut p, sec(5)), "warm open skips gh repo view");
+        assert_eq!(
+            p.pr_page().unwrap().detail.as_ref().unwrap().methods,
+            [MergeMethod::Squash]
+        );
+        assert!(reopen_pr(&mut p, sec(5) + MERGE_METHODS_TTL), "expired");
+    }
+
+    #[test]
+    fn a_disallowed_method_merge_failure_drops_the_cached_methods() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        p.pr_page().unwrap().merge = Merge::Running { req: 99 };
+        run(
+            &mut p,
+            GitMsg::Done(GitDone::Merge {
+                req: 99,
+                result: Err("Squash merges are not allowed on this repository.".into()),
+            }),
+            sec(1),
+        );
+        assert!(reopen_pr(&mut p, sec(2)), "refetched after the refusal");
+    }
+
+    #[test]
+    fn an_unreadable_repo_view_is_not_cached() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[]));
+        assert!(reopen_pr(&mut p, sec(5)));
     }
 }

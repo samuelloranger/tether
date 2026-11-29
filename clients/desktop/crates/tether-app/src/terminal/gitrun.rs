@@ -80,9 +80,13 @@ pub async fn execute<R: Remote>(remote: &R, target: &GitTarget, job: GitJob) -> 
                 result: panel::commit_result(raw),
             }
         }
-        GitJob::PrDetail { req, number } => {
+        GitJob::PrDetail {
+            req,
+            number,
+            with_methods,
+        } => {
             let raw = match resolve_dir(remote, target).await {
-                Ok(dir) => exec(remote, &git::pr_detail_command(&dir, number)).await,
+                Ok(dir) => exec(remote, &git::pr_detail_command(&dir, number, with_methods)).await,
                 Err(e) => Err(e),
             };
             GitDone::PrDetail {
