@@ -916,17 +916,9 @@ public final class SSHTerminalController {
   /// methods are a setting that rarely changes, so they are read once per repository and reused;
   /// only a cold open pays for `gh repo view`, and then it runs beside `gh pr view`, not after it.
   public func loadPullRequestDetail(_ pullRequest: GitPullRequest) async -> PullRequestDetail {
-    let prView = "gh pr view \(pullRequest.number) --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
-    let repoView = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed 2>/dev/null"
     let expected = expectedGitCwd
     let guess = expected.flatMap { freshMergeMethods(for: $0) }
-    let command: String
-    if guess != nil {
-      command = "{ \(prView); }"
-    } else {
-      // The two reads share no state; the temp file lets them overlap in one exec.
-      command = "{ r=$(mktemp); \(repoView.replacingOccurrences(of: " 2>/dev/null", with: " >\"$r\" 2>/dev/null")) & \(prView); wait; printf '\\036'; cat \"$r\"; rm -f \"$r\"; }"
-    }
+    let command = Self.pullRequestDetailCommand(number: pullRequest.number, withMethods: guess == nil)
     guard let result = try? await execInSessionCwd(command, on: ghControl) else { return .empty }
     let payloads = result.output.split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false)
     guard let prPayload = payloads.first,
@@ -946,7 +938,7 @@ public final class SSHTerminalController {
       methods = storeMergeMethods(from: String(payloads[1]), cwd: result.cwd)
     } else if let known = freshMergeMethods(for: result.cwd) {
       methods = known
-    } else if let raw = try? await execInSessionCwd(repoView, on: ghControl)?.output {
+    } else if let raw = try? await execInSessionCwd(Self.repoViewCommand, on: ghControl)?.output {
       // The host answered from another directory than the cached one; read this one's own.
       methods = storeMergeMethods(from: raw, cwd: result.cwd)
     }
@@ -958,6 +950,17 @@ public final class SSHTerminalController {
       methods: methods,
       state: state,
       fetchedAt: Date())
+  }
+
+  static let repoViewCommand = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed 2>/dev/null"
+
+  /// Warm: only `gh pr view`. Cold: `gh repo view` runs as a background job beside it, into a
+  /// temp file, and follows after a 0x1E separator.
+  static func pullRequestDetailCommand(number: Int, withMethods: Bool) -> String {
+    let prView = "gh pr view \(number) --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
+    guard withMethods else { return "{ \(prView); }" }
+    let repoView = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed >\"$r\" 2>/dev/null"
+    return "{ r=$(mktemp); \(repoView) & \(prView); wait; printf '\\036'; cat \"$r\"; rm -f \"$r\"; }"
   }
 
   /// The directory the next exec is expected to resolve to, known before the round trip.
@@ -973,12 +976,10 @@ public final class SSHTerminalController {
     return entry.methods
   }
 
-  /// A failed or unreadable `gh repo view` is not remembered: it would hide the buttons for an hour.
+  /// Only a non-empty list is remembered: a failed read would hide the buttons for an hour.
   private func storeMergeMethods(from raw: String, cwd: String) -> [GitMergeMethod] {
     let methods = GitRepositoryModel.allowedMergeMethods(from: raw)
-    if (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) != nil {
-      mergeMethodCache[cwd] = (methods, clock())
-    }
+    if !methods.isEmpty { mergeMethodCache[cwd] = (methods, clock()) }
     return methods
   }
 

@@ -44,8 +44,37 @@ final class PullRequestMergeMethodsCacheTests: XCTestCase {
     XCTAssertEqual(second.methods, [.squash, .rebase])
     XCTAssertEqual(execs(ops, containing: "gh pr view"), 2)
     XCTAssertEqual(execs(ops, containing: "gh repo view"), 1)
-    // Cold: both reads in one script, overlapping via a background job.
-    XCTAssertTrue(ops.commands.first { $0.contains("gh repo view") }?.contains("& ") == true)
+  }
+
+  func test_the_cold_and_warm_commands_are_pinned() {
+    let pr = "gh pr view 7 --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
+    XCTAssertEqual(
+      SSHTerminalController.pullRequestDetailCommand(number: 7, withMethods: false), "{ \(pr); }")
+    XCTAssertEqual(
+      SSHTerminalController.pullRequestDetailCommand(number: 7, withMethods: true),
+      "{ r=$(mktemp); gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed >\"$r\" 2>/dev/null & \(pr); wait; printf '\\036'; cat \"$r\"; rm -f \"$r\"; }")
+  }
+
+  func test_a_host_answering_from_another_directory_reads_its_own_methods() async {
+    let ops = makeOps()
+    let controller = makeController(folder: "/repo", ops: ops)
+    _ = await controller.loadPullRequestDetail(pullRequest)
+    let pr = prJSON
+    ops.execResult = { command in
+      command.contains("gh repo view")
+        ? "P/moved\u{1C}{\"mergeCommitAllowed\":true}" : "P/moved\u{1C}\(pr)"
+    }
+    let moved = await controller.loadPullRequestDetail(pullRequest)
+    XCTAssertEqual(moved.methods, [.merge], "never the cached repository's squash and rebase")
+    XCTAssertEqual(execs(ops, containing: "gh repo view"), 2)
+  }
+
+  func test_a_successful_merge_with_output_is_not_a_failure() async {
+    let ops = makeOps(mergeOutput: "✓ Squashed and merged pull request #7\n")
+    let controller = makeController(folder: "/repo", ops: ops)
+    let merged = await controller.mergePullRequest(pullRequest, method: .squash)
+    XCTAssertTrue(merged)
+    XCTAssertNil(controller.gitActionMessage)
   }
 
   func test_another_repository_does_not_borrow_the_cached_methods() async {

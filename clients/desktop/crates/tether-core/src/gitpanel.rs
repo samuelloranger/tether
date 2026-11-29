@@ -220,6 +220,9 @@ struct PrPage {
     loading: Option<u64>,
     /// Whether the load in flight asked the host for the merge methods.
     with_methods: bool,
+    /// The repository top the load was requested for: lookup and store both use it, so a
+    /// shell that moved to another repository meanwhile cannot mix the two.
+    methods_top: Option<String>,
     missing: bool,
     merge: Merge,
     fetched: Duration,
@@ -524,6 +527,7 @@ impl GitPanel {
                     detail: None,
                     loading: None,
                     with_methods: false,
+                    methods_top: None,
                     missing: false,
                     merge: Merge::Idle,
                     fetched: now,
@@ -576,13 +580,14 @@ impl GitPanel {
         page.fetched = now;
         page.missing = false;
         let number = page.pr.number;
-        let top = self.workspace.as_ref().map(|w| w.top.as_str());
+        let top = self.workspace.as_ref().map(|w| w.top.clone());
         let held = matches!(
-            (&self.merge_methods, top),
-            (Some(c), Some(top)) if c.top == top && now.saturating_sub(c.at) < MERGE_METHODS_TTL
+            (&self.merge_methods, &top),
+            (Some(c), Some(top)) if c.top == *top && now.saturating_sub(c.at) < MERGE_METHODS_TTL
         );
         let Some(page) = self.pr_page() else { return };
         page.with_methods = !held;
+        page.methods_top = top;
         fx.push(GitFx::Run(GitJob::PrDetail {
             req,
             number,
@@ -711,14 +716,19 @@ impl GitPanel {
                 page.loading = None;
                 page.fetched = now;
                 let asked = page.with_methods;
+                let top = page.methods_top.clone();
                 let mut detail = detail;
                 if let Some(d) = detail.as_mut() {
                     if !asked {
-                        if let Some(c) = &self.merge_methods {
+                        if let Some(c) = self
+                            .merge_methods
+                            .as_ref()
+                            .filter(|c| Some(&c.top) == top.as_ref())
+                        {
                             d.methods = c.methods.clone();
                         }
                     } else if !d.methods.is_empty()
-                        && let Some(top) = self.workspace.as_ref().map(|w| w.top.clone())
+                        && let Some(top) = top
                     {
                         // An unreadable `gh repo view` yields none and is not remembered.
                         self.merge_methods = Some(CachedMethods {
@@ -2355,5 +2365,38 @@ mod tests {
         let mut p = opened();
         open_pr(&mut p, detail(MergeGate::Ready, &[]));
         assert!(reopen_pr(&mut p, sec(5)));
+    }
+
+    #[test]
+    fn another_repository_never_borrows_the_cached_methods() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        // The shell moved to repository B and the workspace refresh landed.
+        p.workspace.as_mut().unwrap().top = "/other".into();
+        run(&mut p, GitMsg::Back, sec(5));
+        let fx = run(&mut p, GitMsg::Row(0), sec(5));
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        assert!(with_methods, "B asks the host for its own methods");
+        // The answer is stored under the top the request was made for, even if the
+        // workspace moves on again before it arrives.
+        p.workspace.as_mut().unwrap().top = "/third".into();
+        run(
+            &mut p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(MergeGate::Ready, &[MergeMethod::Rebase])),
+            }),
+            sec(5),
+        );
+        assert_eq!(p.merge_methods.as_ref().unwrap().top, "/other");
+        assert_eq!(
+            p.pr_page().unwrap().detail.as_ref().unwrap().methods,
+            [MergeMethod::Rebase]
+        );
     }
 }
