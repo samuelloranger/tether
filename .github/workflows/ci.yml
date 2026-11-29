@@ -66,13 +66,13 @@ jobs:
   # simulator and Mac Catalyst and runs the TetherKit tests. Signing is off — this proves the
   # sources compile and render, nothing more.
   ios-build:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2"
 
       - name: Build TetherIOS for the simulator
         timeout-minutes: 30
@@ -86,17 +86,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
 
-      - name: Build TetherIOS for Mac Catalyst
-        timeout-minutes: 30
+      # An archive, as the release's Mac job makes, so a toolchain that cannot archive the
+      # Catalyst app fails here instead of at release time.
+      - name: Archive TetherIOS for Mac Catalyst
+        timeout-minutes: 45
         run: |
-          xcodebuild build \
+          xcodebuild archive \
             -skipPackagePluginValidation \
             -project clients/apple/Tether.xcodeproj \
             -scheme TetherIOS \
             -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            -configuration Debug \
+            -configuration Release \
+            -archivePath build/Tether-mac.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
+          test -d build/Tether-mac.xcarchive/Products/Applications/TetherIOS.app
 
       # Pinned runtime: the snapshot references are recorded on it, and the snapshot tests
       # skip themselves anywhere else.
@@ -106,7 +110,7 @@ jobs:
           xcodebuild test \
             -skipPackagePluginValidation \
             -scheme TetherKit \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=26.2' \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
         working-directory: clients/apple/TetherKit

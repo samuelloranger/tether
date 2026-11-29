@@ -34,7 +34,7 @@ xcodebuild test -scheme TetherKit -destination 'platform=iOS Simulator,name=iPho
   -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO   # run from clients/apple/TetherKit
 ```
 
-- Mac Catalyst: the same scheme with `-destination 'generic/platform=macOS,variant=Mac Catalyst'`. The SSH XCFrameworks carry an `ios-arm64_x86_64-maccatalyst` slice (`scripts/build-ssh-xcframeworks.sh`). Release CI builds instead of archiving: on Xcode 26 the Catalyst archive produces SwiftTerm's build-tool plugin executable twice and fails.
+- Mac Catalyst: the same scheme with `-destination 'generic/platform=macOS,variant=Mac Catalyst'`. The SSH XCFrameworks carry an `ios-arm64_x86_64-maccatalyst` slice (`scripts/build-ssh-xcframeworks.sh`). CI and the release archive it on Xcode 27 (`xcode-27` runner); Xcode 26 could not archive it (SwiftTerm's build-tool plugin executable was produced twice).
 - macOS 27 hides menu images: Mac menu items use `MenuLabel` / `MenuIcon`, not a bare `Label` or `UIAction(image:)`.
 - The iOS compile check is the **`TetherIOS` scheme via `xcodebuild`**, not `swift build` (bare SwiftPM builds for macOS; the vendored SSH XCFrameworks have no plain macOS slice).
 - SwiftTerm runs a build-tool plugin: `xcodebuild` needs `-skipPackagePluginValidation` (Xcode asks once to trust it).

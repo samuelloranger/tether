@@ -250,7 +250,7 @@ jobs:
   ios:
     needs: [plan, draft]
     if: needs.plan.outputs.ios == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -258,7 +258,7 @@ jobs:
 
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2"
 
       # altool discovers the key by ID under ~/.appstoreconnect/private_keys;
       # xcodebuild wants an explicit path. Write it once, satisfy both.
@@ -522,7 +522,7 @@ jobs:
   mac:
     needs: [plan, draft]
     if: needs.plan.outputs.mac == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The Mac app rides along with the iOS build; a Mac failure never holds the
     # GitHub release in draft. `shipped` tells the edge marks whether TestFlight got it,
     # since this job reports success either way.
@@ -550,7 +550,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         if: steps.signing.outputs.ready == 'true'
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2"
 
       - name: Install App Store Connect API key
         if: steps.signing.outputs.ready == 'true'
@@ -614,10 +614,8 @@ jobs:
           echo "INSTALLER_IDENTITY=$INSTALLER_IDENTITY" >> "$GITHUB_ENV"
           security find-identity -v "$KEYCHAIN" | sed 's/([0-9A-F]*)/(…)/'
 
-      # A signed Release build, not an archive: archiving the Catalyst app with
-      # Xcode 26 produces SwiftTerm's build-tool plugin executable twice under
-      # UninstalledProducts/macosx and fails. The built .app is what productbuild needs.
-      - name: Build signed app
+      # productbuild packages the archived, already signed .app (see the job's header).
+      - name: Archive signed app
         if: steps.signing.outputs.ready == 'true'
         timeout-minutes: 45
         env:
@@ -629,7 +627,7 @@ jobs:
           xcodebuild -project clients/apple/Tether.xcodeproj \
             -scheme TetherIOS \
             -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            -derivedDataPath build/dd build \
+            -archivePath build/Tether-mac.xcarchive archive \
             -skipPackagePluginValidation \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CODE_SIGN_STYLE=Manual \
@@ -643,7 +641,7 @@ jobs:
         if: steps.signing.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          APP=build/dd/Build/Products/Release-maccatalyst/TetherIOS.app
+          APP=build/Tether-mac.xcarchive/Products/Applications/TetherIOS.app
           codesign --verify --deep --strict "$APP"
           codesign -d --entitlements - --xml "$APP" > build/entitlements.plist 2>/dev/null
           grep -q com.apple.security.app-sandbox build/entitlements.plist \
