@@ -440,8 +440,7 @@ struct NewChatSheet: View {
               .lineLimit(1).truncationMode(.tail)
           }
           Spacer(minLength: 4)
-          Image(systemName: optionsOpen ? "chevron.down" : "chevron.right").font(.chat(.caption2).weight(.semibold))
-            .foregroundStyle(TetherColors.textFaint)
+          DisclosureChevron(open: optionsOpen)
         }
         .padding(.horizontal, 10).frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -554,8 +553,7 @@ struct NewChatSheet: View {
               .lineLimit(1).truncationMode(.tail)
           }
           Spacer(minLength: 4)
-          Image(systemName: accessOpen ? "chevron.down" : "chevron.right").font(.chat(.caption2).weight(.semibold))
-            .foregroundStyle(TetherColors.textFaint)
+          DisclosureChevron(open: accessOpen)
         }
         .padding(.horizontal, 10).frame(minHeight: 44)
         .contentShape(Rectangle())

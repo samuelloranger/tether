@@ -68,6 +68,8 @@ struct ChatView: View {
   @State private var openSteps: Set<Int> = []
   @State private var confirmingBypass: String?
   @State private var openSubagent: SubagentSelection?
+  /// Rows above this id arrived while the chat was live and animate in; nil while it connects or replays.
+  @State private var arrivalFloor: Int?
 
   private let bottomID = "chat-bottom"
   private static let bypass = "bypassPermissions"
@@ -79,12 +81,28 @@ struct ChatView: View {
     .environment(\.chatImageGallery, { [model] in ChatImageGallery.refs(model.state.items) })
     .environment(\.chatCardActions, ChatCardActions(enabled: model.canSend, pending: { model.cardActionPending($0) }, send: { model.sendCardAction($0, action: $1, container: $2) }))
     .environment(\.chatOpenSubagent, { openSubagent = SubagentSelection(id: $0) })
+    .environment(\.chatArrivalFloor, arrivalFloor)
+    .onChange(of: model.link.phase, initial: true) { _, phase in
+      arrivalFloor = ChatArrivalRule.floor(phase: phase, lastID: model.state.items.last?.id)
+    }
+    // A finished turn's rows have arrived: folding and reopening them must not replay their entrance.
+    // After a beat, so the turn's last row still gets its own.
+    .task(id: model.state.turn) {
+      guard model.state.turn == .idle, arrivalFloor != nil else { return }
+      try? await Task.sleep(nanoseconds: 600_000_000)
+      guard !Task.isCancelled else { return }
+      arrivalFloor = ChatArrivalRule.floor(phase: model.link.phase, lastID: model.state.items.last?.id)
+    }
     .onChange(of: atBottom) { _, near in windowFollowing(near) }
     #if DEBUG
     .coordinateSpace(name: "probe-viewport")
     #endif
     .background(TetherColors.background.ignoresSafeArea())
-    .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar.overlay(alignment: .top) { queuedChips } }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      bottomBar.overlay(alignment: .top) {
+        queuedChips.animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: queuedTexts.map(\.id))
+      }
+    }
     .navigationBarBackButtonHidden(true)
     #if DEBUG
     .overlay(alignment: .topTrailing) {
@@ -176,6 +194,7 @@ struct ChatView: View {
     .onDisappear { if leavesOnDisappear { model.leave() } }
     .sensoryFeedback(.impact(weight: .light), trigger: model.state.pendingPermissions.first?.requestId)
     .sensoryFeedback(.impact(weight: .light), trigger: model.state.pendingQuestions.first?.requestId)
+    .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: sendTick)
     .sheet(item: $branching) { point in
       ChatBranchSheet(point: point, sourceTitle: model.title) { title, prompt in
         await onBranch?(point, title, prompt) ?? "Open this chat from a connected machine to branch it."
@@ -289,6 +308,7 @@ struct ChatView: View {
             }
           )
           .equatable()
+          .chatArrival(id: item.id, lift: Self.isUser(item) ? 14 : 8)
         case let .tools(items):
           let foldable = block.lastID <= finished && Self.foldable(items)
           ToolGroupView(
@@ -308,6 +328,7 @@ struct ChatView: View {
       }
       if model.state.turn == .working && !answerPending && !catchingUp {
         WorkingIndicator(activity: model.state.subagentActivity ?? ChatVerbs.pick(model.verbs, seed: turnSeed))
+          .chatArrival(id: .max, lift: 4)
       }
       // Room for the floating Catching up pill, so it never sits on the last line.
       if catchingUp { Color.clear.frame(height: 28).accessibilityHidden(true) }
@@ -471,6 +492,7 @@ struct ChatView: View {
           .background(TetherColors.surfaceRaised, in: Capsule())
           .overlay(Capsule().stroke(TetherColors.border, lineWidth: 1))
           .accessibilityElement(children: .contain)
+          .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing)))
         }
       }
       .frame(maxWidth: .infinity, alignment: .trailing)
@@ -519,6 +541,11 @@ struct ChatView: View {
     }
   }
 
+  private static func isUser(_ item: ChatItem) -> Bool {
+    if case .user = item.kind { return true }
+    return false
+  }
+
   /// Two or more steps fold; a command still running in the background keeps its row in view.
   private static func foldable(_ items: [ChatItem]) -> Bool {
     let calls = items.compactMap { item -> ChatToolCall? in
@@ -562,7 +589,7 @@ struct ChatView: View {
       backButton.zIndex(1)
       titleBlock.frame(maxWidth: .infinity, alignment: .leading)
       HStack(spacing: 10) {
-        connectionBadge
+        connectionBadge.animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: badgeText)
         moreMenu
       }
     }
@@ -599,6 +626,8 @@ struct ChatView: View {
         if model.agent?.key != ChatAgents.claude.key { ChatAgentMark(agent: model.agent, size: 13) }
         Text(copiedFolder ? "Folder copied" : model.title)
           .font(.chat(.subheadline).weight(.semibold)).foregroundStyle(TetherColors.textPrimary).lineLimit(1)
+          .contentTransition(.opacity)
+          .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: copiedFolder)
       }
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.isHeader)
@@ -681,6 +710,17 @@ struct ChatView: View {
     }
   }
 
+  /// What the badge says; its changes crossfade.
+  private var badgeText: String {
+    switch model.link.phase {
+    case .lost: "Reconnect"
+    case .connecting: "Connecting"
+    case .catchingUp: "Catching up"
+    case .live: answerPending ? "Needs you" : working ? "Working" : "Idle"
+    case .ended: "Ended"
+    }
+  }
+
   private func badge(color: Color?, text: String, strong: Bool = false) -> some View {
     HStack(spacing: 6) {
       if let color { Circle().fill(color).frame(width: 6, height: 6) }
@@ -708,6 +748,7 @@ struct ChatView: View {
         }
         .padding(10)
         .background(TetherColors.surface, in: RoundedRectangle(cornerRadius: 12))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
       }
       if let question = pendingQuestion, model.state.pendingPermissions.isEmpty, !model.readOnly, !model.hasEnded {
         QuestionCard(
@@ -799,6 +840,10 @@ struct ChatView: View {
     .animation(TetherMotion.ui(TetherMotion.overlay, reduceMotion: reduceMotion), value: catchingUp)
     .animation(TetherMotion.ui(TetherMotion.overlay, reduceMotion: reduceMotion), value: model.state.pendingPermissions.first?.requestId)
     .animation(TetherMotion.ui(TetherMotion.overlay, reduceMotion: reduceMotion), value: pendingQuestion?.requestId)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: model.notice)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: model.runningWorkflows.isEmpty)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: model.state.backgroundCommands.isEmpty)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: model.hasEnded)
   }
 
   private var catchingUp: Bool { model.link.phase == .catchingUp || model.link.phase == .connecting }
@@ -810,6 +855,7 @@ struct ChatView: View {
           draft = ChatSlash.insertion(for: command).text
           composerFocused = true
         }
+        .transition(.opacity.combined(with: .offset(y: 6)))
       }
       if let mention = mentionToken {
         MentionPalette(matches: ChatMention.matches(query: mention.query, files: model.fileIndex.files)) { match in
@@ -819,11 +865,15 @@ struct ChatView: View {
           caretRequest = result.cursor
           composerFocused = true
         }
+        .transition(.opacity.combined(with: .offset(y: 6)))
       }
       if let error = attachments.error {
         AttachmentErrorRow(message: error) { attachments.error = nil }
+          .transition(.opacity)
       }
-      if !attachments.items.isEmpty { AttachmentStrip(attachments: attachments) }
+      if !attachments.items.isEmpty {
+        AttachmentStrip(attachments: attachments).transition(.opacity.combined(with: .offset(y: 6)))
+      }
       VStack(alignment: .leading, spacing: 8) {
         composerField
           .lineLimit(1...6)
@@ -846,6 +896,10 @@ struct ChatView: View {
       .padding(.leading, 8).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
       .background(TetherColors.surface, in: RoundedRectangle(cornerRadius: 22))
     }
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: slashQuery != nil)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: mentionToken != nil)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: attachments.items.isEmpty)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: attachments.error)
     .onChange(of: mentionCandidate != nil) { _, open in
       if open { Task { await model.loadMentionFiles() } }
     }
@@ -904,6 +958,8 @@ struct ChatView: View {
       Text(dynamicTypeSize.isAccessibilitySize ? ChatFormat.compactCount(used) : "\(ChatFormat.compactCount(used)) context")
         .font(.chat(.caption).monospacedDigit()).foregroundStyle(TetherColors.textFaint)
         .lineLimit(1).minimumScaleFactor(0.7)
+        .contentTransition(.numericText(value: Double(used)))
+        .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: used)
         .padding(.horizontal, 4)
         .accessibilityLabel("Context used")
         .accessibilityValue(ChatFormat.contextSummary(used: used, size: model.state.contextSize) ?? "")
@@ -1072,9 +1128,12 @@ struct ChatView: View {
     } label: {
       Image(systemName: stopping ? "stop.fill" : "arrow.up")
         .font(.system(size: min(actionGlyph, 26), weight: .bold))
+        .contentTransition(.symbolEffect(.replace))
         .frame(width: min(actionSide, 56), height: min(actionSide, 56))
         .foregroundStyle(glyphColor)
         .background(discColor, in: Circle())
+        .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: stopping)
+        .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: canSendNow)
         .hitSlop(vertical: 6, horizontal: 6)
     }
     .buttonStyle(TetherPressStyle())
@@ -1094,6 +1153,7 @@ struct PermissionCard: View {
   let review: () -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showMore = false
   /// The broader allow, offered as a switch: on, the primary button sends it instead.
   @State private var allowAlways = false
@@ -1248,10 +1308,10 @@ struct PermissionCard: View {
         HStack(spacing: 8) { ForEach(pair, id: \.optionId) { actionButton($0, rejectId: layout.reject?.optionId) } }
       }
       if layout.collapsed, !layout.more.isEmpty {
-        Button { withAnimation(.easeOut(duration: 0.18)) { showMore.toggle() } } label: {
+        Button { withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { showMore.toggle() } } label: {
           HStack(spacing: 4) {
             Text("More options").font(.chat(.footnote).weight(.medium))
-            Image(systemName: showMore ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
+            DisclosureChevron(open: showMore, font: .system(size: 9, weight: .bold), tint: TetherColors.textSecondary, flips: true)
           }
           .foregroundStyle(TetherColors.textSecondary)
           .frame(maxWidth: .infinity, minHeight: 28)
@@ -1407,7 +1467,7 @@ struct JumpToLatestButton: View {
     }
     .buttonStyle(TetherPressStyle())
     .padding(.bottom, 8)
-    .transition(.opacity)
+    .transition(.opacity.combined(with: .offset(y: 6)))
   }
 }
 

@@ -24,8 +24,7 @@ struct ChatTaskStrip: View {
             ProgressView().controlSize(.mini).tint(TetherColors.accent)
             Text("\(commands.count) running").font(.caption.monospaced()).foregroundStyle(TetherColors.textSecondary)
             Spacer(minLength: 6)
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-              .font(.chat(.caption2).weight(.semibold)).foregroundStyle(TetherColors.textFaint)
+            DisclosureChevron(open: expanded)
           }
           .padding(.horizontal, 10).frame(minHeight: 30)
           .contentShape(Rectangle())

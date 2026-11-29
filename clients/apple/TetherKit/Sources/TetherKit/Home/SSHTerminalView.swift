@@ -32,6 +32,7 @@ public struct SSHTerminalView: View {
   @State private var renamingChat: DrawerChatRow?
   @State private var chatNewTitle = ""
   @State private var archivedChat: DrawerChatRow?
+  @State private var quotaDetail: String?
   @State private var pendingContinue: PendingContinue?
   @State private var selectionText: String?
   /// The one destructive route: every "kill" entry point sets this, and the
@@ -204,10 +205,14 @@ public struct SSHTerminalView: View {
     }
     .task(id: "usage-\(drawerOpen)-\(scenePhase == .active)-\(controller.status == .connected)") {
       guard drawerOpen, scenePhase == .active, controller.status == .connected else { return }
+      try? await Task.sleep(nanoseconds: Self.drawerSlideTime)
       while !Task.isCancelled {
         await controller.refreshPlanUsage()
         try? await Task.sleep(nanoseconds: 120_000_000_000)
       }
+    }
+    .onChange(of: controller.planUsage.subscriptions.map(\.id)) { _, ids in
+      if let id = quotaDetail, !ids.contains(id) { quotaDetail = nil }
     }
     .onChange(of: drawerOpen) { _, open in
       if open { focusedBeforeDrawer = focused } else if focusedBeforeDrawer, !content.showsChat { focused = true }
@@ -247,26 +252,41 @@ public struct SSHTerminalView: View {
           controller: controller, needsYou: drawerNeedsYou, onSessions: { setDrawer(open: true) },
           onContinueInTerminal: { id, cwd in await continueInTerminal(chat: route.name, sessionId: id, cwd: cwd) },
           onOpenChat: openChat)
+          .revealedAfterFirstFrame(reduceMotion: reduceMotion) { setDrawer(open: false) }
           .id(content.viewID)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity))
       }
       if drawerProgress > 0 {
         Color.black.opacity(0.6 * min(drawerProgress, 1)).ignoresSafeArea()
           .onTapGesture { setDrawer(open: false) }
           .transition(.opacity)
-        drawer
-          // Past fully open the panel stretches rather than tearing away from
-          // the edge, so the pull still reads as the finger being heard.
-          .frame(width: panelWidth * max(1, drawerProgress))
-          .offset(x: -panelWidth * (1 - min(drawerProgress, 1)))
-          // A drag mounts the panel outside an animation, so it appears exactly
-          // under the finger; the button mounts it inside one, and it slides.
-          .transition(TetherMotion.drawerTransition(reduceMotion: reduceMotion))
       }
+      // Always mounted, parked off the leading edge: building the panel on open cost the slide its
+      // first frames, so it appeared already open.
+      drawer
+        // Past fully open the panel stretches rather than tearing away from
+        // the edge, so the pull still reads as the finger being heard.
+        .frame(width: panelWidth * max(1, drawerProgress))
+        // Reduce Motion: a settled panel fades in place; only a drag moves it.
+        .offset(x: reduceMotion && dragTranslation == nil ? 0 : -panelWidth * (1 - min(drawerProgress, 1)))
+        .opacity(reduceMotion ? min(drawerProgress, 1) : 1)
+        .allowsHitTesting(drawerProgress > 0)
+        .accessibilityHidden(drawerProgress == 0)
     }
+  }
+
+  private var quotaSubscription: Binding<ChatUsageSubscription?> {
+    Binding(
+      get: { quotaDetail.flatMap { id in controller.planUsage.subscriptions.first { $0.id == id } } },
+      set: { if $0 == nil { quotaDetail = nil } })
   }
 
   private func presentations(_ base: some View) -> some View {
     base
+    .sheet(item: quotaSubscription) { subscription in
+      ChatQuotaDetailView(subscription: subscription, host: controller.title, onClose: { quotaDetail = nil })
+        .presentationDetents([.medium, .large])
+    }
     .sheet(item: $answering, onDismiss: { Task { await controller.refreshAgentStatus() } }) { target in
       if let questionRunner {
         AgentQuestionSheet(target: target, runner: questionRunner) { answering = nil }
@@ -408,15 +428,17 @@ public struct SSHTerminalView: View {
     controller.chatTitles.lastOpenedChat = route.name
     focused = false
     focusedBeforeDrawer = false
+    let before = content.viewID
     content.open(route)
-    setDrawer(open: false)
+    // A new chat closes the drawer once it has drawn (`revealedAfterFirstFrame`); the same one closes it now.
+    if content.viewID == before { setDrawer(open: false) }
   }
 
   private func showTerminal() {
     controller.chatRestorationPending = false
     controller.chatTitles.lastOpenedChat = nil
     guard content.showsChat else { return }
-    content.showTerminal()
+    withAnimation(TetherMotion.ui(TetherMotion.overlay, reduceMotion: reduceMotion)) { content.showTerminal() }
   }
 
   private var terminalStack: some View {
@@ -634,10 +656,14 @@ public struct SSHTerminalView: View {
           Button("Undo") { updateChat(archivedChat, patch: ["archived": false]); self.archivedChat = nil }
             .font(.app(.caption).weight(.semibold)).frame(minHeight: 44)
         }.padding(.horizontal, 16).background(TetherColors.surfaceRaised)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
       }
       if !controller.planUsage.subscriptions.isEmpty {
         Divider().overlay(TetherColors.border)
-        ChatPlanUsageView(usage: controller.planUsage, loading: controller.planUsageLoading, host: controller.title) {
+        ChatPlanUsageView(
+          usage: controller.planUsage, loading: controller.planUsageLoading, host: controller.title,
+          onSelect: { quotaDetail = $0 }
+        ) {
           Task { await controller.refreshPlanUsage() }
         }
         // Its fixed-width quota columns would otherwise widen the whole panel past the screen edge.
@@ -645,7 +671,7 @@ public struct SSHTerminalView: View {
         .clipped()
       }
       if !showingArchive {
-        Button { showingArchive = true } label: {
+        Button { withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { showingArchive = true } } label: {
           HStack { Label("Archived chats", systemImage: "archivebox"); Spacer(); Text("\(archived.count)") }
             .font(.app(.caption)).foregroundStyle(TetherColors.textSecondary).frame(minHeight: 44)
         }
@@ -666,7 +692,7 @@ public struct SSHTerminalView: View {
               .foregroundStyle(TetherColors.textFaint).padding(.top, 4)
           }
           if showingArchive {
-            Button { showingArchive = false } label: {
+            Button { withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { showingArchive = false } } label: {
               Label("Archived chats", systemImage: "chevron.backward").font(.app(.subheadline).weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
@@ -687,6 +713,8 @@ public struct SSHTerminalView: View {
           }
         }
         .padding(.horizontal, 12).padding(.bottom, 12)
+        .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: sessions.map(\.name))
+        .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: chatRows.map(\.id))
         // At accessibility sizes the footer scrolls with the list; pinned, it squeezed the list to nothing.
         if stacksFooter { footer }
       }
@@ -694,6 +722,8 @@ public struct SSHTerminalView: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .background(TetherColors.background.ignoresSafeArea())
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: archivedChat)
+    .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: controller.planUsage.subscriptions.map(\.id))
     .accessibilityIdentifier("sshSessionDrawer")
     .accessibilityAction(.escape) { setDrawer(open: false) }
   }
@@ -702,12 +732,13 @@ public struct SSHTerminalView: View {
     let collapsed = collapsedProjects.contains(group.path) && !group.rows.isEmpty
     return HStack(spacing: 0) {
       Button {
-        if collapsedProjects.contains(group.path) { collapsedProjects.remove(group.path) }
-        else { collapsedProjects.insert(group.path) }
+        withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) {
+          if collapsedProjects.contains(group.path) { collapsedProjects.remove(group.path) }
+          else { collapsedProjects.insert(group.path) }
+        }
       } label: {
         HStack(spacing: 6) {
-          Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-            .font(.system(size: 9, weight: .semibold))
+          DisclosureChevron(open: !collapsed, font: .system(size: 9, weight: .semibold), tint: TetherColors.textSecondary)
             .frame(width: 10)
             .opacity(group.rows.isEmpty ? 0 : 1)
           Image(systemName: "folder").font(.app(.caption)).foregroundStyle(TetherColors.textFaint)
@@ -1133,7 +1164,8 @@ public struct SSHTerminalView: View {
 
   #if DEBUG
   /// `TETHER_DEBUG_DRAWER`: `open` the drawer over the terminal, `chat` a chat swapped in,
-  /// `chat-open` the drawer over that chat, `newchat` the folder sheet.
+  /// `chat-open` the drawer over that chat, `newchat` the folder sheet, `motion` a scripted run through the drawer
+  /// and chat transitions for a screen recording.
   private func applyDebugDrawerMode() async {
     guard let mode = ProcessInfo.processInfo.environment["TETHER_DEBUG_DRAWER"] else { return }
     try? await Task.sleep(nanoseconds: 600_000_000)
@@ -1158,6 +1190,25 @@ public struct SSHTerminalView: View {
     case "newchat-continue", "newchat-continue-empty", "newchat-continue-error", "newchat-continue-recent":
       newChatMode = .resume
       showNewChat = true
+    case "motion":
+      // Drives the real animated paths so a screen recording shows each transition.
+      let rows = DrawerChatRows.rows(chats: controller.chats, titles: controller.chatTitles.titles(for: controller.chats.map(\.name)), agents: controller.chatTitles.agents(for: controller.chats.map(\.name)))
+      let pause: UInt64 = 1_500_000_000
+      setDrawer(open: true); try? await Task.sleep(nanoseconds: pause)
+      if let first = rows.first { openChat(controller.chatRoute(for: first)) }; try? await Task.sleep(nanoseconds: pause)
+      setDrawer(open: true); try? await Task.sleep(nanoseconds: pause)
+      if rows.count > 1 { openChat(controller.chatRoute(for: rows[1])) }; try? await Task.sleep(nanoseconds: pause)
+      setDrawer(open: true); try? await Task.sleep(nanoseconds: pause)
+      withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { showingArchive = true }
+      try? await Task.sleep(nanoseconds: pause)
+      withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { showingArchive = false }
+      try? await Task.sleep(nanoseconds: pause)
+      let folders = ChatOrganization.groups(rows, saved: controller.projects).map(\.path)
+      withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { collapsedProjects = Set(folders) }
+      try? await Task.sleep(nanoseconds: pause)
+      withAnimation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion)) { collapsedProjects = [] }
+      try? await Task.sleep(nanoseconds: pause)
+      setDrawer(open: false); showTerminal()
     case "pick": break
     default: drawerOpen = true
     }
@@ -1206,7 +1257,7 @@ public struct SSHTerminalView: View {
           dragTranslation = nil
           drawerOpen = open
         }
-        if open, !wasOpen { Task { await controller.refreshSessions() } }
+        if open, !wasOpen { refreshSessionsAfterSlide() }
       },
       onCancelled: {
         withAnimation(TetherMotion.drawerSettle(reduceMotion: reduceMotion)) { dragTranslation = nil }
@@ -1234,7 +1285,18 @@ public struct SSHTerminalView: View {
       dragTranslation = nil
       drawerOpen = open
     }
-    if open { Task { await controller.refreshSessions() } }
+    if open { refreshSessionsAfterSlide() }
+  }
+
+  /// How long the drawer takes to settle. Its contents refresh after that: a row redrawn mid-slide, outside
+  /// the animation, jumps to where the panel ends up and slides no further.
+  private static let drawerSlideTime: UInt64 = 350_000_000
+
+  private func refreshSessionsAfterSlide() {
+    Task {
+      try? await Task.sleep(nanoseconds: Self.drawerSlideTime)
+      await controller.refreshSessions()
+    }
   }
 
   private func jump(_ direction: PromptJump) {

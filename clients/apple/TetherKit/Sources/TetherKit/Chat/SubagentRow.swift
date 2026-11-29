@@ -67,7 +67,7 @@ struct SubagentRow: View {
           .accessibilityIdentifier("subagentOpenChat")
         }
       }
-      if expanded && expandable { detail }
+      if expanded && expandable { detail.transition(.chatReveal) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
@@ -87,8 +87,7 @@ struct SubagentRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       ToolStatusGlyph(status: call.status, active: call.isActive)
       if expandable {
-        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-          .font(.chat(.caption2).weight(.semibold)).foregroundStyle(TetherColors.textFaint.opacity(0.7))
+        DisclosureChevron(open: expanded, tint: TetherColors.textFaint.opacity(0.7))
       }
     }
     .padding(.trailing, 2).padding(.vertical, 6)
@@ -125,7 +124,7 @@ struct SubagentRow: View {
       Button { briefOpen.toggle() } label: {
         HStack(spacing: 6) {
           Text("Brief").font(.chat(.caption).weight(.medium))
-          Image(systemName: briefOpen ? "chevron.down" : "chevron.right").font(.chat(.caption2).weight(.semibold))
+          DisclosureChevron(open: briefOpen)
         }
         .foregroundStyle(TetherColors.textFaint)
         .contentShape(Rectangle())

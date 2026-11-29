@@ -30,11 +30,6 @@ public enum TetherMotion {
     reduceMotion ? .easeOut(duration: crossfade) : .snappy(duration: 0.3, extraBounce: 0.04)
   }
 
-  /// SwiftUI's default insertion is a fade; opening from the button must slide like the drag does.
-  public static func drawerTransition(reduceMotion: Bool) -> AnyTransition {
-    reduceMotion ? .opacity : .move(edge: .leading)
-  }
-
   /// A routine transition, collapsed to a plain crossfade under Reduce Motion.
   public static func ui(_ duration: Double, reduceMotion: Bool) -> Animation {
     reduceMotion ? .easeOut(duration: crossfade) : decelerate(duration)
