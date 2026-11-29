@@ -372,7 +372,7 @@ component Sidebar inherits Rectangle {
         SidebarAction { icon: @image-url("icons/terminal.svg"); text: "New terminal"; keys: "Ctrl+Shift+T"; clicked => { TerminalVm.new-session(); } }
         Flickable {
             vertical-stretch: 1;
-            viewport-height: rows.preferred-height;
+            content-height: rows.preferred-height;
             rows := VerticalLayout {
                 alignment: start;
                 spacing: 2px;
