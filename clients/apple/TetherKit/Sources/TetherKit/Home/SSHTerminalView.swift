@@ -271,7 +271,6 @@ public struct SSHTerminalView: View {
         .offset(x: reduceMotion && dragTranslation == nil ? 0 : -panelWidth * (1 - min(drawerProgress, 1)))
         .opacity(reduceMotion ? min(drawerProgress, 1) : 1)
         .allowsHitTesting(drawerProgress > 0)
-        .disabled(drawerProgress == 0)
         .accessibilityHidden(drawerProgress == 0)
     }
   }

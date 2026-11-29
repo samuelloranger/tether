@@ -22,6 +22,13 @@ final class ChatArrivalRuleTests: XCTestCase {
     XCTAssertTrue(ChatArrivalRule.arrives(id: 13, floor: 12))
   }
 
+  func test_a_floor_taken_when_a_turn_ends_settles_its_rows_and_admits_the_next_prompt() {
+    let floor = ChatArrivalRule.floor(phase: .live, lastID: 30)
+    XCTAssertFalse(ChatArrivalRule.arrives(id: 30, floor: floor))
+    XCTAssertFalse(ChatArrivalRule.arrives(id: 22, floor: floor))
+    XCTAssertTrue(ChatArrivalRule.arrives(id: 31, floor: floor))
+  }
+
   func test_replayed_rows_never_arrive() {
     XCTAssertFalse(ChatArrivalRule.arrives(id: 40, floor: nil))
   }
