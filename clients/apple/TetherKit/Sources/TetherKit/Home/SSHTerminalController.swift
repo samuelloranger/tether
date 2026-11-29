@@ -197,6 +197,9 @@ public final class SSHTerminalController {
   @ObservationIgnored let chatUploads = ChatUploadInbox()
   @ObservationIgnored private var commitPatches: [String: GitPatch] = [:]
   @ObservationIgnored private var pullRequestPatches: [String: (patch: GitPatch, at: Date)] = [:]
+  /// Allowed merge methods per repository directory; one repository's never stands in for another's.
+  @ObservationIgnored private var mergeMethodCache: [String: (methods: [GitMergeMethod], at: Date)] = [:]
+  static let mergeMethodsTTL: TimeInterval = 3600
   public private(set) var transfer: TransferState = .idle
   public private(set) var reachability: NetworkReachability?
   public private(set) var agentStatuses: [String: AgentStatus] = [:]
@@ -909,13 +912,15 @@ public final class SSHTerminalController {
     }
   }
 
-  /// Checks and description for one pull request, in a single round trip.
+  /// Checks and description for one pull request, in a single round trip. A repository's merge
+  /// methods are a setting that rarely changes, so they are read once per repository and reused;
+  /// only a cold open pays for `gh repo view`, and then it runs beside `gh pr view`, not after it.
   public func loadPullRequestDetail(_ pullRequest: GitPullRequest) async -> PullRequestDetail {
-    let prView = "gh pr view \(pullRequest.number) --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
-    let repoView = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed 2>/dev/null"
-    guard let raw = try? await execInSessionCwd("{ \(prView); printf '\\036'; \(repoView); }", on: ghControl)?.output
-    else { return .empty }
-    let payloads = raw.split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false)
+    let expected = expectedGitCwd
+    let guess = expected.flatMap { freshMergeMethods(for: $0) }
+    let command = Self.pullRequestDetailCommand(number: pullRequest.number, withMethods: guess == nil)
+    guard let result = try? await execInSessionCwd(command, on: ghControl) else { return .empty }
+    let payloads = result.output.split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false)
     guard let prPayload = payloads.first,
       let object = try? JSONSerialization.jsonObject(with: Data(prPayload.utf8)) as? [String: Any]
     else { return .empty }
@@ -926,9 +931,17 @@ public final class SSHTerminalController {
     } else {
       checks = []
     }
-    let methods = payloads.count == 2
-      ? GitRepositoryModel.allowedMergeMethods(from: String(payloads[1]))
-      : []
+    var methods: [GitMergeMethod] = []
+    if let guess, result.cwd == expected {
+      methods = guess
+    } else if payloads.count == 2 {
+      methods = storeMergeMethods(from: String(payloads[1]), cwd: result.cwd)
+    } else if let known = freshMergeMethods(for: result.cwd) {
+      methods = known
+    } else if let raw = try? await execInSessionCwd(Self.repoViewCommand, on: ghControl)?.output {
+      // The host answered from another directory than the cached one; read this one's own.
+      methods = storeMergeMethods(from: raw, cwd: result.cwd)
+    }
     let state = PRState(rawValue: (object["state"] as? String ?? "").uppercased()) ?? .open
     return PullRequestDetail(
       checks: checks,
@@ -937,6 +950,37 @@ public final class SSHTerminalController {
       methods: methods,
       state: state,
       fetchedAt: Date())
+  }
+
+  static let repoViewCommand = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed 2>/dev/null"
+
+  /// Warm: only `gh pr view`. Cold: `gh repo view` runs as a background job beside it, into a
+  /// temp file, and follows after a 0x1E separator.
+  static func pullRequestDetailCommand(number: Int, withMethods: Bool) -> String {
+    let prView = "gh pr view \(number) --json statusCheckRollup,body,mergeable,mergeStateStatus,isDraft,state 2>/dev/null"
+    guard withMethods else { return "{ \(prView); }" }
+    let repoView = "gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed >\"$r\" 2>/dev/null"
+    return "{ r=$(mktemp); \(repoView) & \(prView); wait; printf '\\036'; cat \"$r\"; rm -f \"$r\"; }"
+  }
+
+  /// The directory the next exec is expected to resolve to, known before the round trip.
+  private var expectedGitCwd: String? {
+    if case let .folder(folder) = gitTarget { return folder }
+    return gitCwd
+  }
+
+  private func freshMergeMethods(for cwd: String) -> [GitMergeMethod]? {
+    guard let entry = mergeMethodCache[cwd], clock().timeIntervalSince(entry.at) < Self.mergeMethodsTTL else {
+      return nil
+    }
+    return entry.methods
+  }
+
+  /// Only a non-empty list is remembered: a failed read would hide the buttons for an hour.
+  private func storeMergeMethods(from raw: String, cwd: String) -> [GitMergeMethod] {
+    let methods = GitRepositoryModel.allowedMergeMethods(from: raw)
+    if !methods.isEmpty { mergeMethodCache[cwd] = (methods, clock()) }
+    return methods
   }
 
   /// One commit's patch, kept apart from `gitFiles` so opening a commit does not replace the
@@ -990,17 +1034,41 @@ public final class SSHTerminalController {
 
   @discardableResult
   public func mergePullRequest(_ pullRequest: GitPullRequest, method: GitMergeMethod) async -> Bool {
-    await runGitAction(
-      "Merging #\(pullRequest.number)…", "gh pr merge \(pullRequest.number) \(method.flag)", reload: [.pullRequests])
+    let marker = "__TETHER_MERGE_FAILED__"
+    let merged = await runGitAction(
+      "Merging #\(pullRequest.number)…",
+      "gh pr merge \(pullRequest.number) \(method.flag) 2>&1 || printf '\\n\(marker)'",
+      reload: [.pullRequests],
+      rejecting: { _, output in
+        guard output.contains(marker) else { return nil }
+        // gh says "... are not allowed on this repository" when the cached methods are stale.
+        // Branch-protection refusals can match too; that only costs a harmless cache drop.
+        // Every entry goes: another directory of the same repository shares the setting, and
+        // the cache is keyed by directory, not by repository.
+        if output.lowercased().contains("not allowed") { self.mergeMethodCache.removeAll() }
+        // The status line is a single-line capsule: first non-empty line, like gh's own summary.
+        return output.replacingOccurrences(of: marker, with: "")
+          .split(whereSeparator: \.isNewline)
+          .map { $0.trimmingCharacters(in: .whitespaces) }
+          .first { !$0.isEmpty } ?? ""
+      })
+    return merged
   }
 
   /// Reloads only what the action changed: a full reload waited on `gh pr list` too.
   @discardableResult
-  private func runGitAction(_ message: String, _ command: String, reload: [GitWorkspacePayload]) async -> Bool {
+  private func runGitAction(
+    _ message: String, _ command: String, reload: [GitWorkspacePayload],
+    rejecting: ((_ cwd: String, _ output: String) -> String?)? = nil
+  ) async -> Bool {
     gitActionMessage = message
     do {
-      guard try await execInSessionCwd(command, on: ghControl) != nil else {
+      guard let ran = try await execInSessionCwd(command, on: ghControl) else {
         gitActionMessage = "No working directory for this session."
+        return false
+      }
+      if let failure = rejecting?(ran.cwd, ran.output) {
+        gitActionMessage = failure.isEmpty ? "The command failed." : failure
         return false
       }
       gitActionMessage = nil

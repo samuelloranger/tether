@@ -54,6 +54,8 @@ pub enum GitJob {
     PrDetail {
         req: u64,
         number: u64,
+        /// False when the panel already holds this repository's merge methods.
+        with_methods: bool,
     },
     PrDiff {
         req: u64,
@@ -216,9 +218,25 @@ struct PrPage {
     pr: PullRequest,
     detail: Option<PrDetail>,
     loading: Option<u64>,
+    /// Whether the load in flight asked the host for the merge methods.
+    with_methods: bool,
+    /// The repository top the load was requested for: lookup and store both use it, so a
+    /// shell that moved to another repository meanwhile cannot mix the two.
+    methods_top: Option<String>,
     missing: bool,
     merge: Merge,
     fetched: Duration,
+}
+
+/// How long a repository's allowed merge methods are trusted; a merge the host refuses as
+/// "not allowed" drops them sooner.
+pub const MERGE_METHODS_TTL: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedMethods {
+    top: String,
+    methods: Vec<MergeMethod>,
+    at: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +271,8 @@ pub struct GitPanel {
     doc: Option<Doc>,
     toast: Option<String>,
     last_refresh: Option<Duration>,
+    // One repository's methods at a time, so another's never stand in for it.
+    merge_methods: Option<CachedMethods>,
 }
 
 impl GitPanel {
@@ -506,6 +526,8 @@ impl GitPanel {
                     pr,
                     detail: None,
                     loading: None,
+                    with_methods: false,
+                    methods_top: None,
                     missing: false,
                     merge: Merge::Idle,
                     fetched: now,
@@ -558,7 +580,19 @@ impl GitPanel {
         page.fetched = now;
         page.missing = false;
         let number = page.pr.number;
-        fx.push(GitFx::Run(GitJob::PrDetail { req, number }));
+        let top = self.workspace.as_ref().map(|w| w.top.clone());
+        let held = matches!(
+            (&self.merge_methods, &top),
+            (Some(c), Some(top)) if c.top == *top && now.saturating_sub(c.at) < MERGE_METHODS_TTL
+        );
+        let Some(page) = self.pr_page() else { return };
+        page.with_methods = !held;
+        page.methods_top = top;
+        fx.push(GitFx::Run(GitJob::PrDetail {
+            req,
+            number,
+            with_methods: !held,
+        }));
     }
 
     fn review_pr(&mut self, fx: &mut Vec<GitFx>) {
@@ -681,6 +715,34 @@ impl GitPanel {
                 }
                 page.loading = None;
                 page.fetched = now;
+                let asked = page.with_methods;
+                let top = page.methods_top.clone();
+                let mut detail = detail;
+                if let Some(d) = detail.as_mut() {
+                    if !asked {
+                        let grafted = self
+                            .merge_methods
+                            .as_ref()
+                            .filter(|c| Some(&c.top) == top.as_ref());
+                        let Some(c) = grafted else {
+                            // The entry was dropped or replaced while this load was in
+                            // flight: ask again with the methods rather than show none.
+                            self.fetch_pr_detail(now, fx);
+                            return;
+                        };
+                        d.methods = c.methods.clone();
+                    } else if !d.methods.is_empty()
+                        && let Some(top) = top
+                    {
+                        // An unreadable `gh repo view` yields none and is not remembered.
+                        self.merge_methods = Some(CachedMethods {
+                            top,
+                            methods: d.methods.clone(),
+                            at: now,
+                        });
+                    }
+                }
+                let Some(page) = self.pr_page() else { return };
                 match detail {
                     Some(detail) => {
                         page.detail = Some(detail);
@@ -702,7 +764,15 @@ impl GitPanel {
                         page.merge = Merge::Idle;
                         page.detail = page.detail.as_ref().map(PrDetail::marked_merged);
                     }
-                    Err(message) => page.merge = Merge::Failed(message),
+                    Err(message) => {
+                        // Branch-protection refusals can match too; that only costs a harmless
+                        // cache drop.
+                        if message.to_lowercase().contains("not allowed") {
+                            self.merge_methods = None;
+                        }
+                        let Some(page) = self.pr_page() else { return };
+                        page.merge = Merge::Failed(message);
+                    }
                 }
                 if merged {
                     self.last_refresh = None;
@@ -1386,7 +1456,7 @@ mod tests {
     fn open_pr(p: &mut GitPanel, d: PrDetail) {
         run(p, GitMsg::SetTab(GitTab::PullRequests), T0);
         let fx = run(p, GitMsg::Row(0), T0);
-        let GitFx::Run(GitJob::PrDetail { req, number }) = fx[0].clone() else {
+        let GitFx::Run(GitJob::PrDetail { req, number, .. }) = fx[0].clone() else {
             panic!("{fx:?}");
         };
         assert_eq!(number, 7);
@@ -2239,5 +2309,134 @@ mod tests {
             "Couldn't read this pull request from the host."
         );
         assert!(pr_detail_result(Ok("nope\n__TETHER_RC__1".into())).is_none());
+    }
+
+    fn reopen_pr(p: &mut GitPanel, now: Duration) -> bool {
+        run(p, GitMsg::Back, now);
+        let fx = run(p, GitMsg::Row(0), now);
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        run(
+            p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(
+                    MergeGate::Ready,
+                    if with_methods {
+                        &[MergeMethod::Squash]
+                    } else {
+                        &[]
+                    },
+                )),
+            }),
+            now,
+        );
+        with_methods
+    }
+
+    #[test]
+    fn merge_methods_are_read_once_then_reused_until_expiry() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        assert!(!reopen_pr(&mut p, sec(5)), "warm open skips gh repo view");
+        assert_eq!(
+            p.pr_page().unwrap().detail.as_ref().unwrap().methods,
+            [MergeMethod::Squash]
+        );
+        assert!(reopen_pr(&mut p, sec(5) + MERGE_METHODS_TTL), "expired");
+    }
+
+    #[test]
+    fn a_disallowed_method_merge_failure_drops_the_cached_methods() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        p.pr_page().unwrap().merge = Merge::Running { req: 99 };
+        run(
+            &mut p,
+            GitMsg::Done(GitDone::Merge {
+                req: 99,
+                result: Err("Squash merges are not allowed on this repository.".into()),
+            }),
+            sec(1),
+        );
+        assert!(reopen_pr(&mut p, sec(2)), "refetched after the refusal");
+    }
+
+    #[test]
+    fn an_unreadable_repo_view_is_not_cached() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[]));
+        assert!(reopen_pr(&mut p, sec(5)));
+    }
+
+    #[test]
+    fn another_repository_never_borrows_the_cached_methods() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        // The shell moved to repository B and the workspace refresh landed.
+        p.workspace.as_mut().unwrap().top = "/other".into();
+        run(&mut p, GitMsg::Back, sec(5));
+        let fx = run(&mut p, GitMsg::Row(0), sec(5));
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        assert!(with_methods, "B asks the host for its own methods");
+        // The answer is stored under the top the request was made for, even if the
+        // workspace moves on again before it arrives.
+        p.workspace.as_mut().unwrap().top = "/third".into();
+        run(
+            &mut p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(MergeGate::Ready, &[MergeMethod::Rebase])),
+            }),
+            sec(5),
+        );
+        assert_eq!(p.merge_methods.as_ref().unwrap().top, "/other");
+        assert_eq!(
+            p.pr_page().unwrap().detail.as_ref().unwrap().methods,
+            [MergeMethod::Rebase]
+        );
+    }
+
+    #[test]
+    fn a_warm_load_whose_cache_vanished_in_flight_asks_again() {
+        let mut p = opened();
+        open_pr(&mut p, detail(MergeGate::Ready, &[MergeMethod::Squash]));
+        run(&mut p, GitMsg::Back, sec(5));
+        let fx = run(&mut p, GitMsg::Row(0), sec(5));
+        let GitFx::Run(GitJob::PrDetail {
+            req, with_methods, ..
+        }) = fx[0].clone()
+        else {
+            panic!("{fx:?}");
+        };
+        assert!(!with_methods);
+        p.merge_methods = None;
+        let fx = run(
+            &mut p,
+            GitMsg::Done(GitDone::PrDetail {
+                req,
+                detail: Some(detail(MergeGate::Ready, &[])),
+            }),
+            sec(6),
+        );
+        assert!(
+            matches!(
+                fx[0],
+                GitFx::Run(GitJob::PrDetail {
+                    with_methods: true,
+                    ..
+                })
+            ),
+            "{fx:?}"
+        );
     }
 }
