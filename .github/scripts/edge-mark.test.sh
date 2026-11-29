@@ -21,22 +21,23 @@ echo b > .github/workflows/ci.yml
 git add -A && git commit -qm "workflow change"
 SECOND=$(git rev-parse HEAD)
 
-[ -z "$(bash "$SCRIPT" read ios)" ] || fail "no ref reads as no mark"
+out="$(bash "$SCRIPT" read ios)" || fail "no ref at all reads without an error"
+[ -z "$out" ] || fail "no ref at all reads as no mark"
 
 git update-ref refs/edge/ios "$FIRST"
-[ "$(bash "$SCRIPT" read ios)" = "$FIRST" ] || fail "a ref at a shipped commit reads as that commit"
+[ "$(bash "$SCRIPT" read ios)" = "$FIRST" ] || fail "without a mark ref, the older ref is read"
 
 MARK=$(bash "$SCRIPT" mark ios "$SECOND")
 [ "$(git rev-parse "$MARK^{tree}")" = "$(git hash-object -t tree /dev/null)" ] || fail "a mark commit has an empty tree"
 [ "$(git rev-list --parents -n 1 "$MARK" | wc -w)" -eq 1 ] || fail "a mark commit has no parent"
-git update-ref refs/edge/ios "$MARK"
-[ "$(bash "$SCRIPT" read ios)" = "$SECOND" ] || fail "a mark commit reads as the commit it records"
+git update-ref refs/edge-marks/ios "$MARK"
+[ "$(bash "$SCRIPT" read ios)" = "$SECOND" ] || fail "a mark ref wins over the older ref"
 
-NEXT=$(bash "$SCRIPT" mark ios "$FIRST")
-[ -z "$(git diff --name-only "$MARK" "$NEXT")" ] || fail "moving one mark to the next changes no file"
+git update-ref refs/edge-marks/desktop "$FIRST"
+if bash "$SCRIPT" read desktop 2> /dev/null; then fail "a mark ref at an ordinary commit is an error"; fi
 
 STRAY=$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 0123456789abcdef0123456789abcdef01234567)
-git update-ref refs/edge/mac "$STRAY"
+git update-ref refs/edge-marks/mac "$STRAY"
 if bash "$SCRIPT" read mac 2> /dev/null; then fail "a mark recording a commit the clone lacks is an error"; fi
 
 echo "edge-mark: all checks passed"

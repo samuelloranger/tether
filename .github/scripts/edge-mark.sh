@@ -4,13 +4,15 @@
 #   edge-mark.sh read <platform>          prints the shipped commit, nothing when there is none
 #   edge-mark.sh mark <platform> <sha>    prints a mark commit recording <sha>
 #
-# refs/edge/<platform> points at a mark commit: an empty tree, no parent, the shipped commit
-# as its message. The workflow token cannot move a ref across a commit that changes
-# .github/workflows/ (GitHub wants the `workflows` permission for that), so a ref pointing at
-# the shipped commit itself got stuck behind every workflow change. Moving one mark commit to
-# another changes no file. A ref that still points at a shipped commit is read as before.
+# refs/edge-marks/<platform> points at a mark commit: an empty tree, no parent, the shipped
+# commit as its message. The workflow token cannot move a ref across a change to
+# .github/workflows/ (GitHub wants the `workflows` permission for that), so the older
+# refs/edge/<platform>, which pointed at the shipped commit itself, got stuck behind every
+# workflow change. Creating a mark ref or moving it to another mark commit changes no file.
+# Without a mark ref, the older ref is read.
 #
-# Works on the local refs/edge/*; fetch them first, push `mark`'s output to move one.
+# Works on the local refs; fetch refs/edge-marks/* and refs/edge/* first, then push `mark`'s
+# output to refs/edge-marks/<platform>.
 set -euo pipefail
 
 EMPTY_TREE=$(git hash-object -t tree /dev/null)
@@ -18,16 +20,17 @@ EMPTY_TREE=$(git hash-object -t tree /dev/null)
 case "${1:-}" in
   read)
     platform=${2:?usage: edge-mark.sh read <platform>}
-    mark="$(git rev-parse -q --verify "refs/edge/$platform^{commit}" || true)"
-    [ -n "$mark" ] || exit 0
-    if [ "$(git rev-parse "$mark^{tree}")" = "$EMPTY_TREE" ]; then
-      shipped="$(git log -1 --format=%s "$mark")"
-      git rev-parse -q --verify "$shipped^{commit}" > /dev/null \
-        || { echo "::error::refs/edge/$platform records $shipped, which this clone lacks" >&2; exit 1; }
-      echo "$shipped"
-    else
-      echo "$mark"
+    mark="$(git rev-parse -q --verify "refs/edge-marks/$platform^{commit}" || true)"
+    if [ -z "$mark" ]; then
+      git rev-parse -q --verify "refs/edge/$platform^{commit}" || true
+      exit 0
     fi
+    [ "$(git rev-parse "$mark^{tree}")" = "$EMPTY_TREE" ] \
+      || { echo "::error::refs/edge-marks/$platform is not a mark commit" >&2; exit 1; }
+    shipped="$(git log -1 --format=%s "$mark")"
+    git rev-parse -q --verify "$shipped^{commit}" > /dev/null \
+      || { echo "::error::refs/edge-marks/$platform records $shipped, which this clone lacks" >&2; exit 1; }
+    echo "$shipped"
     ;;
   mark)
     platform=${2:?usage: edge-mark.sh mark <platform> <sha>}
