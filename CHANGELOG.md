@@ -2,6 +2,22 @@
 
 One version ships every platform at once: iPhone, iPad and Mac through [TestFlight](https://testflight.apple.com/join/j7rPkfhq), Windows and Linux as installers on the [latest release](https://github.com/samuelloranger/tether/releases/latest). Each version's notes below are the same text as its GitHub release, without the per-release download instructions.
 
+## [6.8.0](https://github.com/samuelloranger/tether/releases/tag/v6.8.0) — 2026-11-29
+
+### New
+- **Open a subagent's own chat.** When Claude hands work to a subagent, its row in the chat now opens that subagent's whole conversation: the brief it was given, what it says and thinks along the way, every command with its output, every file change as a diff, and the report it sends back. The chat follows along live while the subagent works. On iPhone, iPad and Mac it opens as a sheet; on desktop it takes the place of the conversation, with a back button (Escape also works).
+- **See which subagents are working.** A row of chips under the chat's title lists the subagents still running, one per subagent. A subagent sent to the background stays there until the host reports it has finished. Tap or click a chip to open its chat.
+
+### Changed
+- **A subagent's own text no longer passes through the main conversation.** What a subagent writes belongs to its own chat, and Codex subagents' narration, which was not shown before, now appears there too.
+
+### Under the hood
+- No host update is needed. Chats started before this version show a subagent's tool calls only, because its text was never sent. A subagent launched by another subagent appears inside its parent's chat.
+
+Pull requests: #384
+
+**Full Changelog**: https://github.com/samuelloranger/tether/compare/v6.7.3...v6.8.0
+
 ## [6.7.3](https://github.com/samuelloranger/tether/releases/tag/v6.7.3) — 2026-11-28
 
 ### New
