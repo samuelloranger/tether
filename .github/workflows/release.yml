@@ -712,12 +712,12 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.desktop_version }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tether-windows-${{ needs.plan.outputs.desktop_version }}
           path: dist/windows
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tether-linux-${{ needs.plan.outputs.desktop_version }}
           path: dist/linux
@@ -777,7 +777,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.artifact }}-${{ needs.plan.outputs.desktop_version }}
           path: dist
