@@ -221,6 +221,89 @@ fn finished_turn(state: &mut ChatState) {
     );
 }
 
+/// The id of the sample's subagent launch.
+pub const SUBAGENT_CALL: &str = "toolu_sub";
+
+/// `TETHER_DEV_CHAT_SUBAGENT`: a subagent still working, with its brief, prose, a thought and
+/// tool calls interleaved, and a second one that has not said anything yet.
+pub fn subagent(state: &mut ChatState) {
+    let launch = |id: &str, description: &str, prompt: &str| {
+        serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Agent",
+            "kind": "other", "status": "in_progress",
+            "_meta": {"claudeCode": {"toolName": "Agent"}},
+            "rawInput": {"description": description, "prompt": prompt, "subagent_type": "Explore", "model": "haiku"}})
+    };
+    update(
+        state,
+        &launch(
+            SUBAGENT_CALL,
+            "Find where the retry cap is read",
+            "Search the queue package for every place the retry cap is read and report the file and line of each.",
+        )
+        .to_string(),
+    );
+    let said = |kind: &str, text: &str, id: Option<&str>| {
+        serde_json::json!({"sessionUpdate": kind, "messageId": id,
+            "content": {"type": "text", "text": text},
+            "_meta": {"claudeCode": {"parentToolUseId": SUBAGENT_CALL}}})
+        .to_string()
+    };
+    let child = |id: &str, title: &str, status: &str| {
+        serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": title,
+            "kind": "search", "status": status,
+            "_meta": {"claudeCode": {"parentToolUseId": SUBAGENT_CALL}}})
+        .to_string()
+    };
+    update(
+        state,
+        &said(
+            "agent_thought_chunk",
+            "The cap is probably a constant in the worker; start with a search.",
+            None,
+        ),
+    );
+    update(
+        state,
+        &said(
+            "agent_message_chunk",
+            "I will search the queue package for the retry cap.",
+            Some("sm1"),
+        ),
+    );
+    update(
+        state,
+        &child("sc1", "Search retryCap in packages/queue", "completed"),
+    );
+    update(
+        state,
+        &said(
+            "agent_message_chunk",
+            "It is read in two places so far. ",
+            Some("sm2"),
+        ),
+    );
+    update(
+        state,
+        &said(
+            "agent_message_chunk",
+            "Checking the worker next.",
+            Some("sm2"),
+        ),
+    );
+    update(
+        state,
+        &child("sc2", "Read packages/queue/src/worker.ts", "completed"),
+    );
+    update(
+        state,
+        &child("sc3", "Read packages/queue/src/retry.ts", "in_progress"),
+    );
+    update(
+        state,
+        &launch("toolu_sub2", "Check the changelog", "Read the changelog.").to_string(),
+    );
+}
+
 /// `TETHER_DEV_CHAT_ASK`: leaves a `permission` (an edit with a diff and a broader allow) or a
 /// `question` waiting on the sample, for a screenshot of its card.
 pub fn ask(state: &mut ChatState, kind: &str) {

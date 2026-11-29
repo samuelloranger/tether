@@ -215,6 +215,9 @@ pub enum ChatMsg {
     OpenTool(String),
     /// A running workflow in its strip, or its row in the transcript: open the run's sheet.
     OpenWorkflow(String),
+    /// The `item:<id>` key of a subagent row: its chat replaces the transcript.
+    OpenSubagent(String),
+    CloseSubagent,
     CloseWorkflow,
     /// Debug builds: show the canned chat.
     #[cfg(debug_assertions)]
@@ -443,6 +446,8 @@ pub struct Chats {
     review: bool,
     /// The Workflow call whose run the sheet shows.
     workflow_open: Option<String>,
+    /// The launch call of the subagent whose chat replaces the transcript.
+    subagent_open: Option<String>,
     workflow_redrawn: Duration,
     viewer: Option<String>,
     thumbs: HashMap<String, Arc<Pixels>>,
@@ -562,6 +567,7 @@ impl Chats {
             diff_counts: Default::default(),
             review: false,
             workflow_open: None,
+            subagent_open: None,
             workflow_redrawn: Duration::ZERO,
             viewer: None,
             thumbs: HashMap::new(),
@@ -846,6 +852,7 @@ impl Chats {
         self.controls_open = false;
         self.review = false;
         self.workflow_open = None;
+        self.subagent_open = None;
         // A bypass confirmation belongs to the chat it was raised in.
         self.bypass = None;
         self.follow_seq += 1;
@@ -960,6 +967,15 @@ impl Chats {
         let mut state = devsample::state(workflow.is_some());
         if let Some(kind) = crate::app::dev_env("TETHER_DEV_CHAT_ASK") {
             devsample::ask(&mut state, &kind);
+        }
+        // `TETHER_DEV_CHAT_SUBAGENT` (`strip`, or `open` to show the first one's chat) leaves two
+        // subagents working on the sample.
+        let subagent = crate::app::dev_env("TETHER_DEV_CHAT_SUBAGENT");
+        if subagent.is_some() {
+            devsample::subagent(&mut state);
+        }
+        if subagent.as_deref() == Some("open") {
+            self.subagent_open = Some(devsample::SUBAGENT_CALL.into());
         }
         if let Some(files) = &self.files {
             for item in &mut state.items {
@@ -1152,6 +1168,7 @@ impl Chats {
         self.controls_open = false;
         self.review = false;
         self.workflow_open = None;
+        self.subagent_open = None;
         // A bypass confirmation belongs to the chat it was raised in.
         self.bypass = None;
         self.viewer = None;
@@ -1484,6 +1501,21 @@ impl Chats {
                     out.open_url = Some(url);
                 }
             }
+            ChatMsg::OpenSubagent(key) => {
+                let call = self
+                    .active_session()
+                    .and_then(|s| rows::launch_call(s.state(), &key));
+                if call.is_some() {
+                    self.subagent_open = call;
+                    self.follow_seq += 1;
+                    self.focus_seq += 1;
+                }
+            }
+            ChatMsg::CloseSubagent => {
+                self.subagent_open = None;
+                self.follow_seq += 1;
+                self.focus_seq += 1;
+            }
             ChatMsg::OpenWorkflow(call_id) => self.workflow_open = Some(call_id),
             ChatMsg::CloseWorkflow => {
                 self.workflow_open = None;
@@ -1670,6 +1702,14 @@ impl Chats {
         }
     }
 
+    /// Whether a subagent's chat is in front: its launch row must still be in the transcript.
+    fn subagent_shown(&self) -> bool {
+        match (&self.subagent_open, self.active_session()) {
+            (Some(id), Some(s)) => rows::launch(s.state(), id).is_some(),
+            _ => false,
+        }
+    }
+
     fn escape(&mut self, now: Duration, out: &mut Out) {
         if self.pending_branch.is_some() {
             return;
@@ -1701,6 +1741,11 @@ impl Chats {
             return;
         }
         if self.workflow_open.take().is_some() {
+            return;
+        }
+        if self.subagent_shown() {
+            self.subagent_open = None;
+            self.follow_seq += 1;
             return;
         }
         if self.review {

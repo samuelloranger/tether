@@ -67,6 +67,7 @@ struct ChatView: View {
   /// Finished turns' step runs the reader opened; folded by default.
   @State private var openSteps: Set<Int> = []
   @State private var confirmingBypass: String?
+  @State private var openSubagent: SubagentSelection?
 
   private let bottomID = "chat-bottom"
   private static let bypass = "bypassPermissions"
@@ -77,6 +78,7 @@ struct ChatView: View {
     .environment(\.chatImages, model.imageLibrary)
     .environment(\.chatImageGallery, { [model] in ChatImageGallery.refs(model.state.items) })
     .environment(\.chatCardActions, ChatCardActions(enabled: model.canSend, pending: { model.cardActionPending($0) }, send: { model.sendCardAction($0, action: $1, container: $2) }))
+    .environment(\.chatOpenSubagent, { openSubagent = SubagentSelection(id: $0) })
     .onChange(of: atBottom) { _, near in windowFollowing(near) }
     #if DEBUG
     .coordinateSpace(name: "probe-viewport")
@@ -98,7 +100,18 @@ struct ChatView: View {
     // A row of our own, not the navigation bar: the bar sizes items to their content and folds the
     // trailing ones into an overflow pill when the title is wide.
     .toolbar(.hidden, for: .navigationBar)
-    .safeAreaInset(edge: .top, spacing: 0) { header }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      VStack(spacing: 0) {
+        header
+        let subagents = model.activeSubagents
+        if !subagents.isEmpty {
+          ChatSubagentStrip(calls: subagents) { openSubagent = SubagentSelection(id: $0) }
+            .background(TetherColors.background)
+            .transition(.opacity)
+        }
+      }
+      .animation(TetherMotion.ui(TetherMotion.state, reduceMotion: reduceMotion), value: model.activeSubagents.map(\.id))
+    }
     .task { await model.connect() }
     .task {
       if draft.isEmpty {
@@ -126,6 +139,10 @@ struct ChatView: View {
       if ChatFixture.openWorkflowSheet {
         for _ in 0..<100 where model.workflowTracker.runs.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
         workflowSheet = model.workflowTracker.runs.first.map { ChatWorkflowSelection(id: $0.toolCallId) }
+      }
+      if let id = ChatFixture.openSubagentChat {
+        for _ in 0..<100 where model.subagentCall(id) == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        openSubagent = SubagentSelection(id: id)
       }
       if ChatFixture.planMode == "plan-sheet" {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -177,6 +194,7 @@ struct ChatView: View {
       Text("Bypass permissions: the agent runs every tool without asking.")
     }
     .sheet(item: $workflowSheet) { ChatWorkflowSheet(model: model, callId: $0.id) }
+    .sheet(item: $openSubagent) { SubagentChatView(model: model, callId: $0.id) }
     .photosPicker(
       isPresented: $pickingPhotos, selection: $pickedPhotos, maxSelectionCount: max(1, attachments.room),
       matching: .images

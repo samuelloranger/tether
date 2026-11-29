@@ -170,10 +170,14 @@ actor ACPClient {
   private func sessionParams(cwd: String, _ extra: [String: Any] = [:]) -> [String: Any] {
     let capabilities = journal.capabilities ?? ACPAgentCapabilities()
     var params: [String: Any] = ["cwd": cwd, "mcpServers": capabilities.mcpHttp ? mcpServers.map(\.json) : []]
+    // Claude's adapter keeps a subagent's own prose to itself unless asked; other agents ignore it.
+    var meta: [String: Any] = ["claudeCode": ["options": ["forwardSubagentText": true]]]
+    if let own = extra["_meta"] as? [String: Any] { meta.merge(own) { $1 } }
+    params["_meta"] = meta
     if capabilities.additionalDirectories, let extra = journal.extraDirectories, !extra.isEmpty {
       params["additionalDirectories"] = extra
     }
-    return params.merging(extra) { $1 }
+    return params.merging(extra.filter { $0.key != "_meta" }) { $1 }
   }
 
   /// The copy seed is dropped only once the agent answered: a refused fork falls back to it.

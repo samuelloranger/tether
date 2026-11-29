@@ -40,7 +40,10 @@ final class ACPLoadSessionTests: XCTestCase {
     XCTAssertEqual(load?["id"] as? Int, 2)
     XCTAssertEqual(
       load?["params"] as? NSDictionary,
-      ["sessionId": "sess-4", "cwd": "/work/project", "mcpServers": [Any]()] as NSDictionary)
+      [
+        "sessionId": "sess-4", "cwd": "/work/project", "mcpServers": [Any](),
+        "_meta": ["claudeCode": ["options": ["forwardSubagentText": true]]],
+      ] as NSDictionary)
     XCTAssertFalse(stream.writtenText.contains("session/new"))
   }
 

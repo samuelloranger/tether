@@ -138,6 +138,10 @@ enum ACPUpdate: Equatable, Sendable {
   case agentMessage(text: String, messageId: String?)
   case agentImage(ChatImageRef, messageId: String?)
   case agentThought(text: String)
+  /// A subagent's own prose or reasoning (`_meta.claudeCode.parentToolUseId` names its launch), sent
+  /// when the session asks for `forwardSubagentText`; it belongs to the launch row, never the transcript.
+  case subagentMessage(text: String, messageId: String?, parentId: String)
+  case subagentThought(text: String, parentId: String)
   case subagentSpawned(sessionId: String, name: String?, task: String?, state: String?)
   case subagentState(sessionId: String, state: String)
   case userMessage(text: String, messageId: String? = nil)
@@ -295,6 +299,10 @@ enum ACPDecoder {
       steerOutcome: result["outcome"] as? String)
   }
 
+  private static func subagentParent(_ update: JSON) -> String? {
+    ((update["_meta"] as? JSON)?["claudeCode"] as? JSON)?["parentToolUseId"] as? String
+  }
+
   private static func decodeUpdate(_ update: JSON, images: (any ChatImageSink)?) -> ACPUpdate {
     let kind = update["sessionUpdate"] as? String ?? ""
     switch kind {
@@ -306,11 +314,15 @@ enum ACPDecoder {
       guard let text = contentText(update["content"]) else { return .unknown(kind: kind) }
       // A child session's stream is part of the subagent's work; its report arrives on the task call.
       if (update["_meta"] as? JSON)?["opencode/child-session"] != nil { return .unknown(kind: kind) }
+      if let parent = subagentParent(update) {
+        return .subagentMessage(text: text, messageId: update["messageId"] as? String, parentId: parent)
+      }
       return .agentMessage(text: text, messageId: update["messageId"] as? String)
     case "agent_thought_chunk":
       guard let text = contentText(update["content"]) else { return .unknown(kind: kind) }
       // A child session's reasoning belongs to its subagent row, not the main transcript.
       if (update["_meta"] as? JSON)?["opencode/child-session"] != nil { return .unknown(kind: kind) }
+      if let parent = subagentParent(update) { return .subagentThought(text: text, parentId: parent) }
       return .agentThought(text: text)
     case "user_message_chunk":
       if let block = update["content"] as? JSON, (block["_meta"] as? JSON)?["tether/branchContext"] as? Bool == true {

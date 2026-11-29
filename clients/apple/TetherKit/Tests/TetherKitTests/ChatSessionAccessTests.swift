@@ -67,6 +67,7 @@ final class ChatSessionAccessTests: XCTestCase {
     XCTAssertEqual(
       fork?.value(forKeyPath: "_meta.jetbrains.air.fork") as? NSDictionary,
       ["version": 1, "messageId": "msg_9"] as NSDictionary)
+    XCTAssertEqual(fork?.value(forKeyPath: "_meta.claudeCode.options.forwardSubagentText") as? Bool, true)
     XCTAssertNil(request(stream, "session/new"))
     XCTAssertEqual(store.load().sessionId, "forked")
     XCTAssertNil(store.load().branchSeed)
@@ -86,7 +87,8 @@ final class ChatSessionAccessTests: XCTestCase {
       XCTAssertTrue(fresh)
       self.answer(stream, id: 3, result: #"{"sessionId":"new"}"#)
     }
-    XCTAssertNotNil(request(stream, "session/new"))
+    let fresh = request(stream, "session/new")?["params"] as? NSDictionary
+    XCTAssertEqual(fresh?.value(forKeyPath: "_meta.claudeCode.options.forwardSubagentText") as? Bool, true)
     XCTAssertEqual(store.load().sessionId, "new")
     XCTAssertEqual(store.load().branchSeed, "Earlier conversation…")
   }
@@ -110,7 +112,7 @@ final class ChatSessionAccessTests: XCTestCase {
       self.answer(stream, id: 8, result: "{}")
     }
     XCTAssertEqual(request(stream, "session/resume")?["params"] as? NSDictionary,
-      ["sessionId": "s1", "cwd": "/work", "mcpServers": [Any]()] as NSDictionary)
+      ["sessionId": "s1", "cwd": "/work", "mcpServers": [Any](), "_meta": ["claudeCode": ["options": ["forwardSubagentText": true]]]] as NSDictionary)
     XCTAssertNil(request(stream, "session/new"))
     XCTAssertNil(request(stream, "session/load"))
   }
@@ -134,7 +136,7 @@ final class ChatSessionAccessTests: XCTestCase {
       _ = await self.waitFor(stream, "session/new")
       self.answer(stream, id: 2, result: #"{"sessionId":"b"}"#)
     }
-    XCTAssertEqual(request(bare, "session/new")?["params"] as? NSDictionary, ["cwd": "/work", "mcpServers": [Any]()] as NSDictionary)
+    XCTAssertEqual(request(bare, "session/new")?["params"] as? NSDictionary, ["cwd": "/work", "mcpServers": [Any](), "_meta": ["claudeCode": ["options": ["forwardSubagentText": true]]]] as NSDictionary)
   }
 
   func test_the_fork_point_is_the_last_reply_before_the_prompt() {

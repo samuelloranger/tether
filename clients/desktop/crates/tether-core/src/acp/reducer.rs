@@ -47,6 +47,22 @@ impl Subagent {
     }
 }
 
+/// One step of a subagent's own chat, in arrival order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SubagentEntry {
+    Message {
+        text: String,
+        message_id: Option<String>,
+    },
+    Thought {
+        text: String,
+    },
+    /// A call in the launch row's `children`.
+    Tool {
+        id: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
@@ -70,6 +86,9 @@ pub struct ToolCall {
     /// A launch row's own tool calls, in arrival order.
     #[serde(default)]
     pub children: Vec<ToolCall>,
+    /// A launch row's own prose, thinking and tool calls, in order; empty in a chat from before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<SubagentEntry>,
     #[serde(default)]
     pub has_terminal: bool,
     #[serde(default)]
@@ -101,6 +120,7 @@ impl ToolCall {
             launched_session_id: fields.launched_session_id.clone(),
             subagent: None,
             children: Vec::new(),
+            log: Vec::new(),
             has_terminal: false,
             background_task_id: None,
             terminal_exited: false,
@@ -233,6 +253,62 @@ impl ToolCall {
     }
 }
 
+/// A subagent's chat as transcript items: its brief, then what it wrote and called, then the
+/// report of a foreground run unless a message said it.
+pub fn subagent_transcript(call: &ToolCall) -> Vec<Item> {
+    let mut kinds = Vec::new();
+    let sub = call.subagent.as_ref();
+    if let Some(prompt) = sub
+        .and_then(|s| s.prompt.as_deref())
+        .filter(|p| !p.is_empty())
+    {
+        kinds.push(ItemKind::user(prompt, 0));
+    }
+    let mut shown = std::collections::HashSet::new();
+    let mut said = std::collections::HashSet::new();
+    for entry in &call.log {
+        match entry {
+            SubagentEntry::Message { text, message_id } => {
+                said.insert(text.trim());
+                kinds.push(ItemKind::Assistant {
+                    text: text.clone(),
+                    message_id: message_id.clone(),
+                });
+            }
+            SubagentEntry::Thought { text } => kinds.push(ItemKind::Thought { text: text.clone() }),
+            SubagentEntry::Tool { id } => {
+                if let Some(c) = call.children.iter().find(|c| &c.id == id)
+                    && shown.insert(id.as_str())
+                {
+                    kinds.push(ItemKind::Tool(c.clone()));
+                }
+            }
+        }
+    }
+    // Rows from before the log, or children nested by a path that kept no order, still show.
+    for c in call
+        .children
+        .iter()
+        .filter(|c| !shown.contains(c.id.as_str()))
+    {
+        kinds.push(ItemKind::Tool(c.clone()));
+    }
+    if let Some(report) = call.text.as_deref().filter(|t| !t.trim().is_empty())
+        && sub.is_some_and(|s| !s.background)
+        && !said.contains(report.trim())
+    {
+        kinds.push(ItemKind::Assistant {
+            text: report.to_string(),
+            message_id: None,
+        });
+    }
+    kinds
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| Item { id: i as i64, kind })
+        .collect()
+}
+
 /// The text a Bash row and its detail show for output, as older adapters sent it.
 fn console_fence(data: &str) -> String {
     format!("```console\n{}\n```", data.trim_end())
@@ -279,6 +355,7 @@ pub struct Item {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
 pub enum ItemKind {
     Card(super::cards::Card),
     User {
@@ -441,6 +518,17 @@ impl Default for ChatState {
 }
 
 impl ChatState {
+    /// Launch rows still working, oldest first.
+    pub fn active_subagents(&self) -> Vec<&ToolCall> {
+        self.items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Tool(c) if c.subagent.is_some() && c.is_active() => Some(c),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn card_action_pending(&self, id: &str) -> bool {
         let Some(card) = self.items.iter().find_map(|i| match &i.kind {
             ItemKind::Card(card) if card.id == id => Some(card),
@@ -966,7 +1054,27 @@ fn elicitation(id: &AcpId, request: &ElicitationRequest, state: &mut ChatState) 
 
 fn apply_update(update: &Update, state: &mut ChatState) {
     match update {
-        Update::AgentMessage { text, message_id } => {
+        Update::AgentMessage {
+            text,
+            message_id,
+            parent_id: Some(parent),
+        } => {
+            let entry = SubagentEntry::Message {
+                text: text.clone(),
+                message_id: message_id.clone(),
+            };
+            log_subagent_text(launch_index(parent, state), entry, state);
+        }
+        Update::AgentThought {
+            text,
+            parent_id: Some(parent),
+        } => {
+            let entry = SubagentEntry::Thought { text: text.clone() };
+            log_subagent_text(launch_index(parent, state), entry, state);
+        }
+        Update::AgentMessage {
+            text, message_id, ..
+        } => {
             start_queued(state);
             begin_agent_turn(state);
             if let Some(last) = last_open(state)
@@ -1008,7 +1116,7 @@ fn apply_update(update: &Update, state: &mut ChatState) {
                 state,
             );
         }
-        Update::AgentThought { text } => {
+        Update::AgentThought { text, .. } => {
             start_queued(state);
             begin_agent_turn(state);
             if let Some(last) = last_open(state)
@@ -1443,6 +1551,9 @@ fn merge_tool(fields: &ToolFields, creating: bool, state: &mut ChatState) {
     if let Some(index) = parent
         && let ItemKind::Tool(call) = &mut state.items[index].kind
     {
+        call.log.push(SubagentEntry::Tool {
+            id: fields.id.clone(),
+        });
         call.children.push(ToolCall::new(fields));
     } else {
         append(ItemKind::Tool(ToolCall::new(fields)), state);
@@ -1460,6 +1571,35 @@ fn launch_index(parent_id: &str, state: &ChatState) -> Option<usize> {
         }
         _ => false,
     })
+}
+
+/// A subagent's prose or thinking goes to its launch row's log; with no such row it is dropped,
+/// never shown as the main assistant's.
+fn log_subagent_text(at: Option<usize>, entry: SubagentEntry, state: &mut ChatState) {
+    let Some(at) = at else { return };
+    let row = state.items[at].id;
+    // Like the subagent's tool calls: its output means the agent is at work.
+    start_queued(state);
+    begin_agent_turn(state);
+    let Some(item) = state.items.iter_mut().find(|i| i.id == row) else {
+        return;
+    };
+    let ItemKind::Tool(call) = &mut item.kind else {
+        return;
+    };
+    match (call.log.last_mut(), &entry) {
+        (
+            Some(SubagentEntry::Message {
+                text: existing,
+                message_id: last,
+            }),
+            SubagentEntry::Message { text, message_id },
+        ) if last == message_id => existing.push_str(text),
+        (Some(SubagentEntry::Thought { text: existing }), SubagentEntry::Thought { text }) => {
+            existing.push_str(text)
+        }
+        _ => call.log.push(entry),
+    }
 }
 
 /// An OpenCode child session belongs under the task row that launched it (its rawOutput metadata).
@@ -1514,6 +1654,9 @@ fn adopt_orphans(session: &str, state: &mut ChatState) {
         };
         for orphan in &orphans {
             if !call.children.iter().any(|c| c.id == orphan.id) {
+                call.log.push(SubagentEntry::Tool {
+                    id: orphan.id.clone(),
+                });
                 call.children.push(orphan.clone());
             }
         }
@@ -1587,6 +1730,21 @@ fn apply_scoped(update: &Update, session_id: &str, state: &mut ChatState) {
     if launch_index_for_child_session(session_id, state).is_none() {
         apply_update(update, state);
         return;
+    }
+    if let Update::AgentMessage {
+        text, message_id, ..
+    } = update
+    {
+        let at = launch_index_for_child_session(session_id, state);
+        let entry = SubagentEntry::Message {
+            text: text.clone(),
+            message_id: message_id.clone(),
+        };
+        log_subagent_text(at, entry, state);
+    } else if let Update::AgentThought { text, .. } = update {
+        let at = launch_index_for_child_session(session_id, state);
+        let entry = SubagentEntry::Thought { text: text.clone() };
+        log_subagent_text(at, entry, state);
     }
     if let Update::ToolCall(fields) | Update::ToolCallUpdate(fields) = update {
         let mut scoped = fields.clone();
@@ -1702,6 +1860,7 @@ mod tests {
         Inbound::Update(Update::AgentMessage {
             text: text.into(),
             message_id: Some(id.into()),
+            parent_id: None,
         })
     }
 
@@ -1808,13 +1967,19 @@ mod tests {
         msg(&mut s, chunk("Hel", "m1"));
         msg(
             &mut s,
-            Inbound::Update(Update::AgentThought { text: "hm".into() }),
+            Inbound::Update(Update::AgentThought {
+                text: "hm".into(),
+                parent_id: None,
+            }),
         );
         prompt(&mut s, "two", 2);
         prompt(&mut s, "three", 3);
         msg(
             &mut s,
-            Inbound::Update(Update::AgentThought { text: "m".into() }),
+            Inbound::Update(Update::AgentThought {
+                text: "m".into(),
+                parent_id: None,
+            }),
         );
         msg(&mut s, chunk("lo", "m1"));
         msg(&mut s, chunk("lo", "m1"));
@@ -2136,11 +2301,17 @@ mod tests {
         reduce(&mut s, ChatEvent::user_prompt("go", 0, None));
         msg(
             &mut s,
-            Inbound::Update(Update::AgentThought { text: "a".into() }),
+            Inbound::Update(Update::AgentThought {
+                text: "a".into(),
+                parent_id: None,
+            }),
         );
         msg(
             &mut s,
-            Inbound::Update(Update::AgentThought { text: "b".into() }),
+            Inbound::Update(Update::AgentThought {
+                text: "b".into(),
+                parent_id: None,
+            }),
         );
         msg(
             &mut s,
@@ -2331,6 +2502,7 @@ mod tests {
             Inbound::ScopedUpdate(
                 Update::AgentThought {
                     text: "child reasoning".into(),
+                    parent_id: None,
                 },
                 "sub-1".into(),
             ),
@@ -2364,6 +2536,7 @@ mod tests {
                 Update::AgentMessage {
                     text: "hello".into(),
                     message_id: Some("m1".into()),
+                    parent_id: None,
                 },
                 "ses_root".into(),
             ),
@@ -2886,5 +3059,309 @@ mod tests {
         object.remove("steer_item_ids");
         let back: ChatState = serde_json::from_value(value).unwrap();
         assert_eq!(back.tool_boundaries, 0);
+    }
+}
+
+#[cfg(test)]
+mod subagent_tests {
+    use super::*;
+    use crate::acp::fixture;
+    use crate::acp::message::decode;
+    use serde_json::{Value, json};
+
+    fn frame(update: Value) -> Inbound {
+        decode(
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": update}})
+                .to_string()
+                .as_bytes(),
+            None,
+        )
+    }
+
+    fn feed(s: &mut ChatState, m: Inbound) {
+        reduce(s, ChatEvent::Message(m));
+    }
+
+    fn launch(s: &mut ChatState, id: &str) {
+        feed(
+            s,
+            frame(json!({
+                "sessionUpdate": "tool_call", "toolCallId": id, "title": "Agent", "kind": "other",
+                "status": "in_progress", "_meta": {"claudeCode": {"toolName": "Agent"}},
+                "rawInput": {"description": "Explore", "prompt": "Read the files", "subagent_type": "Explore"}
+            })),
+        );
+    }
+
+    fn child_tool(s: &mut ChatState, id: &str, parent: &str, update: bool) {
+        feed(
+            s,
+            frame(json!({
+                "sessionUpdate": if update { "tool_call_update" } else { "tool_call" },
+                "toolCallId": id, "title": "Read", "kind": "read", "status": "completed",
+                "_meta": {"claudeCode": {"parentToolUseId": parent}}
+            })),
+        );
+    }
+
+    fn sub_text(s: &mut ChatState, kind: &str, text: &str, parent: &str, message_id: Option<&str>) {
+        feed(
+            s,
+            frame(json!({
+                "sessionUpdate": kind, "content": {"type": "text", "text": text},
+                "messageId": message_id, "_meta": {"claudeCode": {"parentToolUseId": parent}}
+            })),
+        );
+    }
+
+    fn row(s: &ChatState) -> &ToolCall {
+        match &s.items[0].kind {
+            ItemKind::Tool(c) => c,
+            _ => panic!("first item is not a tool row"),
+        }
+    }
+
+    #[test]
+    fn a_subagents_text_goes_to_its_log_and_not_the_transcript() {
+        let mut s = ChatState::default();
+        launch(&mut s, "L");
+        sub_text(&mut s, "agent_message_chunk", "hello", "L", Some("m1"));
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.turn, ChatState::default().turn);
+        assert_eq!(
+            row(&s).log,
+            [SubagentEntry::Message {
+                text: "hello".into(),
+                message_id: Some("m1".into())
+            }]
+        );
+    }
+
+    #[test]
+    fn chunks_merge_by_message_id_and_thoughts_extend_a_thought() {
+        let mut s = ChatState::default();
+        launch(&mut s, "L");
+        sub_text(&mut s, "agent_thought_chunk", "th", "L", None);
+        sub_text(&mut s, "agent_thought_chunk", "ink", "L", None);
+        sub_text(&mut s, "agent_message_chunk", "a", "L", Some("m1"));
+        sub_text(&mut s, "agent_message_chunk", "b", "L", Some("m1"));
+        sub_text(&mut s, "agent_message_chunk", "c", "L", Some("m2"));
+        assert_eq!(
+            row(&s).log,
+            [
+                SubagentEntry::Thought {
+                    text: "think".into()
+                },
+                SubagentEntry::Message {
+                    text: "ab".into(),
+                    message_id: Some("m1".into())
+                },
+                SubagentEntry::Message {
+                    text: "c".into(),
+                    message_id: Some("m2".into())
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tools_and_prose_keep_their_order_and_updates_do_not_repeat_a_tool() {
+        let mut s = ChatState::default();
+        launch(&mut s, "L");
+        sub_text(&mut s, "agent_message_chunk", "one", "L", Some("m1"));
+        child_tool(&mut s, "c1", "L", false);
+        child_tool(&mut s, "c1", "L", true);
+        sub_text(&mut s, "agent_message_chunk", "two", "L", Some("m2"));
+        let kinds: Vec<&str> = row(&s)
+            .log
+            .iter()
+            .map(|e| match e {
+                SubagentEntry::Message { .. } => "m",
+                SubagentEntry::Thought { .. } => "t",
+                SubagentEntry::Tool { .. } => "c",
+            })
+            .collect();
+        assert_eq!(kinds, ["m", "c", "m"]);
+        let transcript = subagent_transcript(row(&s));
+        assert_eq!(transcript.len(), 4, "brief, message, tool, message");
+        assert!(matches!(transcript[0].kind, ItemKind::User { .. }));
+        assert!(matches!(&transcript[2].kind, ItemKind::Tool(c) if c.id == "c1"));
+    }
+
+    #[test]
+    fn text_for_an_unknown_launch_is_dropped() {
+        let mut s = ChatState::default();
+        sub_text(&mut s, "agent_message_chunk", "lost", "nope", Some("m1"));
+        sub_text(&mut s, "agent_thought_chunk", "lost", "nope", None);
+        assert!(s.items.is_empty());
+        assert_eq!(s.turn, ChatState::default().turn);
+    }
+
+    #[test]
+    fn a_codex_child_sessions_text_goes_to_its_launch_row() {
+        let mut s = ChatState::default();
+        feed(
+            &mut s,
+            Inbound::Update(Update::SubagentSpawned {
+                session_id: "sub-1".into(),
+                name: Some("Explore".into()),
+                task: None,
+                state: Some("running".into()),
+            }),
+        );
+        feed(
+            &mut s,
+            Inbound::ScopedUpdate(
+                Update::AgentMessage {
+                    text: "hi".into(),
+                    message_id: None,
+                    parent_id: None,
+                },
+                "sub-1".into(),
+            ),
+        );
+        feed(
+            &mut s,
+            Inbound::ScopedUpdate(
+                Update::AgentThought {
+                    text: "hm".into(),
+                    parent_id: None,
+                },
+                "sub-1".into(),
+            ),
+        );
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(row(&s).log.len(), 2);
+    }
+
+    #[test]
+    fn a_chat_from_before_the_log_decodes_and_an_empty_log_is_not_written() {
+        let mut s = ChatState::default();
+        launch(&mut s, "L");
+        let mut value = serde_json::to_value(&s).unwrap();
+        let call = &mut value["items"][0]["kind"]["Tool"];
+        assert!(call.get("log").is_none());
+        call.as_object_mut().unwrap().remove("log");
+        let back: ChatState = serde_json::from_value(value).unwrap();
+        assert!(row(&back).log.is_empty());
+    }
+
+    #[test]
+    fn active_subagents_lists_running_launches_oldest_first() {
+        let mut s = ChatState::default();
+        launch(&mut s, "A");
+        launch(&mut s, "B");
+        launch(&mut s, "C");
+        feed(
+            &mut s,
+            frame(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "A", "status": "completed"}),
+            ),
+        );
+        let ids: Vec<&str> = s.active_subagents().iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["B", "C"]);
+    }
+
+    #[test]
+    fn the_projection_keeps_every_child_and_adds_a_report_no_message_said() {
+        let mut call = ToolCall::new(&ToolFields::new("L"));
+        call.subagent = Some(Subagent {
+            prompt: Some("brief".into()),
+            ..Subagent::default()
+        });
+        call.text = Some("report".into());
+        let mut child = ToolCall::new(&ToolFields::new("c1"));
+        child.parent_id = Some("L".into());
+        call.children.push(child);
+        let items = subagent_transcript(&call);
+        assert!(matches!(items[0].kind, ItemKind::User { .. }));
+        assert!(matches!(items[1].kind, ItemKind::Tool(_)));
+        assert!(matches!(&items[2].kind, ItemKind::Assistant { text, .. } if text == "report"));
+        call.log.push(SubagentEntry::Message {
+            text: "said".into(),
+            message_id: None,
+        });
+        let items = subagent_transcript(&call);
+        assert_eq!(
+            items.len(),
+            4,
+            "a report no message carried still ends the chat"
+        );
+        assert!(
+            matches!(items[2].kind, ItemKind::Tool(_)),
+            "a child the log never named still shows"
+        );
+        call.log.push(SubagentEntry::Message {
+            text: "report\n".into(),
+            message_id: Some("m2".into()),
+        });
+        assert!(
+            !subagent_transcript(&call)
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::Assistant { text, message_id: None } if text == "report")),
+            "the report is not repeated after the message that said it"
+        );
+        call.log.clear();
+        call.subagent.as_mut().unwrap().background = true;
+        assert_eq!(
+            subagent_transcript(&call).len(),
+            2,
+            "no report for background runs"
+        );
+    }
+
+    #[test]
+    fn a_background_subagents_text_after_the_turn_marks_the_agent_at_work() {
+        let mut s = ChatState {
+            awaiting_session: false,
+            ..ChatState::default()
+        };
+        launch(&mut s, "L");
+        s.turn = Turn::Idle;
+        s.agent_started = false;
+        sub_text(&mut s, "agent_message_chunk", "still going", "L", Some("m"));
+        assert_eq!(s.turn, Turn::Working);
+        s.turn = Turn::Idle;
+        s.agent_started = false;
+        sub_text(&mut s, "agent_message_chunk", "stray", "missing", Some("x"));
+        assert_eq!(s.turn, Turn::Idle, "dropped text changes nothing");
+    }
+
+    #[test]
+    fn a_recorded_stream_lands_in_the_launch_row() {
+        let mut s = ChatState::default();
+        for line in fixture::SUBAGENT.agent_lines() {
+            feed(&mut s, decode(line.as_bytes(), None));
+        }
+        let launch = s
+            .items
+            .iter()
+            .find_map(|i| match &i.kind {
+                ItemKind::Tool(c) if c.subagent.is_some() => Some(c),
+                _ => None,
+            })
+            .expect("launch row");
+        assert!(
+            launch
+                .log
+                .iter()
+                .any(|e| matches!(e, SubagentEntry::Message { .. }))
+        );
+        assert!(
+            launch
+                .log
+                .iter()
+                .any(|e| matches!(e, SubagentEntry::Tool { .. }))
+        );
+        let main: Vec<&str> = s
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Assistant { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(main.len(), 1, "only the main assistant's own text");
+        assert!(main[0].starts_with("done"));
     }
 }

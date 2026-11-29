@@ -12,7 +12,9 @@ use tether_core::acp::grouping::{self, Block};
 use tether_core::acp::images::ImageRef;
 use tether_core::acp::message::ToolStatus;
 use tether_core::acp::question::QuestionState;
-use tether_core::acp::reducer::{ChatState, CompactionStatus, Item, ItemKind, ToolCall, Turn};
+use tether_core::acp::reducer::{
+    ChatState, CompactionStatus, Item, ItemKind, ToolCall, Turn, subagent_transcript,
+};
 use tether_core::acp::tooldetail;
 use tether_core::acp::turns::{self, DiffCounts};
 use tether_core::acp::verbs;
@@ -162,6 +164,120 @@ pub fn tasks(s: &Session) -> Vec<TaskView> {
         }
     }
     out
+}
+
+/// A background launch completes at once; only the host's listing knows when its run ends.
+fn subagent_working(s: &Session, call: &ToolCall) -> bool {
+    !s.has_ended()
+        && (call.is_active()
+            || matches!(
+                s.tool_status(call),
+                ToolStatus::Pending | ToolStatus::InProgress
+            ))
+}
+
+/// The subagents still working, each with the key of the row that opens its chat.
+pub fn subagents(s: &Session) -> Vec<TaskView> {
+    s.state()
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Tool(call) if call.subagent.is_some() && subagent_working(s, call) => {
+                Some(TaskView {
+                    key: format!("item:{}", item.id),
+                    title: strip_title(&call.subagent_title()),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The launch call a subagent row key (`item:<id>`) names.
+pub fn launch_call(state: &ChatState, key: &str) -> Option<String> {
+    let id: i64 = key.strip_prefix("item:")?.parse().ok()?;
+    state.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool(call) if item.id == id && call.subagent.is_some() => Some(call.id.clone()),
+        _ => None,
+    })
+}
+
+/// The top-level launch row a subagent chat opens on, with its item id.
+pub fn launch<'a>(state: &'a ChatState, call_id: &str) -> Option<(i64, &'a ToolCall)> {
+    state.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool(call) if call.subagent.is_some() && call.id == call_id => {
+            Some((item.id, call))
+        }
+        _ => None,
+    })
+}
+
+/// "model · background · running", the muted line under a subagent chat's title.
+pub fn subagent_subtitle(s: &Session, call: &ToolCall) -> String {
+    let info = call.subagent.as_ref();
+    let mut parts = Vec::new();
+    if let Some(model) = info.and_then(|i| i.model.clone()) {
+        parts.push(model);
+    }
+    if info.is_some_and(|i| i.background) {
+        parts.push("background".to_string());
+    }
+    parts.push(
+        match status(s.tool_status(call), subagent_working(s, call)) {
+            ToolState::Running => "running",
+            ToolState::Failed => "failed",
+            ToolState::Done => "done",
+        }
+        .to_string(),
+    );
+    parts.join(" \u{00B7} ")
+}
+
+/// A subagent's chat as rows, through the same builders as the main transcript. Its items get
+/// ids no main-transcript item has, so folding a row here never folds one there.
+pub fn build_subagent(
+    s: &Session,
+    launch_id: i64,
+    call: &ToolCall,
+    ctx: &mut RowCtx<'_>,
+) -> Vec<Row> {
+    let items: Vec<Item> = subagent_transcript(call)
+        .into_iter()
+        .map(|mut item| {
+            item.id = -(launch_id * 100_000 + item.id) - 1;
+            item
+        })
+        .collect();
+    let last_item = items.last().map(|i| i.id);
+    let mut rows = Vec::new();
+    for block in grouping::blocks(&items) {
+        match &block {
+            Block::Item(item) => item_rows(s, item, last_item, ctx, &mut rows),
+            Block::Tools(tools) => rows.push(Row {
+                key: format!("tools:{}", tools[0].id),
+                body: RowBody::Tools(tool_entries(s, tools, None, ctx)),
+            }),
+        }
+    }
+    if rows.is_empty() {
+        rows.push(Row {
+            key: "empty".into(),
+            body: RowBody::Empty {
+                message: "Nothing here yet".into(),
+                folder: String::new(),
+            },
+        });
+    }
+    if subagent_working(s, call) {
+        rows.push(Row {
+            key: "working".into(),
+            body: RowBody::Working(verbs::pick(
+                agent::spinner_verbs(s.agent(), ctx.verbs),
+                launch_id,
+            )),
+        });
+    }
+    rows
 }
 
 /// Changes when a new prompt starts a turn, so a turn keeps one word.
@@ -587,6 +703,7 @@ fn tool(
             expandable,
             open,
             background: call.is_background_running(),
+            chat: false,
         },
     });
     if !open {
@@ -669,6 +786,8 @@ fn subagent(s: &Session, call: &ToolCall, key: &str, ctx: &mut RowCtx<'_>, out: 
             expandable,
             open,
             background: false,
+            // Only a top-level launch opens a chat; a nested one lives inside its parent's.
+            chat: launch_call(s.state(), key).is_some(),
         },
     });
     if !open {

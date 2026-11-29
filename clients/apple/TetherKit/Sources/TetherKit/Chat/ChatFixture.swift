@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A recorded-shape agent turn replayed over a fake stream, so the chat screen can be driven
 /// without a host: `TETHER_DEBUG_CHAT_FIXTURE=1` shows the finished turn, `=permission` stops at
-/// the question, `=stream` drips a long reply over several seconds, `=send` types a draft and sends it into a long transcript (agent silent for `TETHER_DEBUG_REPLY_AFTER` seconds, default 8, then a long reply), `=subagents` and `=subagents-open` show a foreground and a background subagent, `=list` shows the chat list, `=question`, `=question-multi`, `=question-other` and `=question-answered` show an agent question (single choice, two questions with a multi-select and Other, Other open with the keyboard, and the resolved row), `=plan` shows a plan approval with five options, `=plan-more` with the disclosure open, `=plan-sheet` with the full plan sheet, `=queue`, `=clear` and `=signedout` show a queued message, a cleared context and the sign-in row, `=controls`, `=controls-sheet`, `=slash` and `=attach` show the options, commands and image paths, `=mention` and `=mention-all` the `@file` palette for a typed word and a bare `@`, `=codex` a Codex chat, `=tasks` two background commands with notices and a compaction (`=tasks-drawer` the drawer tags), `=workflows` a background Workflow still running (`=workflows-sheet` with its sheet open, `=workflows-ended` the sheet of one that was killed), `=images` a Read of a large image, an inline agent image and two attached thumbnails, `=image-viewer` the full-screen viewer open, `=branch-fork` the branch sheet forking at the last prompt, `=ended` an ended chat that can resume, `=new-chat-access` the New chat sheet with extra folders and MCP servers, `=continue-delete` the delete confirmation of an earlier conversation, `=mcp-add` the Add MCP server form, `=agent-update` the New chat sheet offering an adapter update, `=agent-host-old` the same on a host whose tether predates managed agents.
+/// the question, `=stream` drips a long reply over several seconds, `=send` types a draft and sends it into a long transcript (agent silent for `TETHER_DEBUG_REPLY_AFTER` seconds, default 8, then a long reply), `=subagents` and `=subagents-open` show a foreground and a background subagent (`=subagents-chat` opens the running one's chat, `=subagents-chat-done` the finished one's), `=list` shows the chat list, `=question`, `=question-multi`, `=question-other` and `=question-answered` show an agent question (single choice, two questions with a multi-select and Other, Other open with the keyboard, and the resolved row), `=plan` shows a plan approval with five options, `=plan-more` with the disclosure open, `=plan-sheet` with the full plan sheet, `=queue`, `=clear` and `=signedout` show a queued message, a cleared context and the sign-in row, `=controls`, `=controls-sheet`, `=slash` and `=attach` show the options, commands and image paths, `=mention` and `=mention-all` the `@file` palette for a typed word and a bare `@`, `=codex` a Codex chat, `=tasks` two background commands with notices and a compaction (`=tasks-drawer` the drawer tags), `=workflows` a background Workflow still running (`=workflows-sheet` with its sheet open, `=workflows-ended` the sheet of one that was killed), `=images` a Read of a large image, an inline agent image and two attached thumbnails, `=image-viewer` the full-screen viewer open, `=branch-fork` the branch sheet forking at the last prompt, `=ended` an ended chat that can resume, `=new-chat-access` the New chat sheet with extra folders and MCP servers, `=continue-delete` the delete confirmation of an earlier conversation, `=mcp-add` the Add MCP server form, `=agent-update` the New chat sheet offering an adapter update, `=agent-host-old` the same on a host whose tether predates managed agents.
 enum ChatFixture {
   @MainActor
   static func cardModel(_ kind: String) -> ChatSessionModel {
@@ -62,6 +62,16 @@ enum ChatFixture {
       "sessionUpdate": "agent_message_chunk", "messageId": "msg_1",
       "content": ["type": "text", "text": text],
     ])
+  }
+
+  /// A subagent's own prose or reasoning, as the adapter forwards it with `forwardSubagentText`.
+  private static func subagentChunk(_ text: String, parent: String, id: String? = nil, thought: Bool = false) -> String {
+    var body: [String: Any] = [
+      "sessionUpdate": thought ? "agent_thought_chunk" : "agent_message_chunk",
+      "content": ["type": "text", "text": text], "_meta": ["claudeCode": ["parentToolUseId": parent]],
+    ]
+    if let id { body["messageId"] = id }
+    return update(body)
   }
 
   private static func tool(
@@ -488,6 +498,8 @@ enum ChatFixture {
 
   /// Set by the debug root so the subagent rows open already expanded.
   nonisolated(unsafe) static var openSubagents = false
+  /// Set by the debug root so the chat opens onto this subagent's own chat.
+  nonisolated(unsafe) static var openSubagentChat: String?
   nonisolated(unsafe) static var openTasks = false
 
   private static let subagentBrief = """
@@ -511,9 +523,11 @@ enum ChatFixture {
       update(tool("a1", "run the migration check", kind: "think", status: "in_progress", update: true, toolName: "Agent", input: ["description": "run the migration check"])),
       update(tool("a1", "run the migration check", kind: "think", status: "in_progress", update: true, toolName: "Agent", input: ["description": "run the migration check", "model": "sonnet"])),
       update(tool("a1", "run the migration check", kind: "think", status: "in_progress", update: true, toolName: "Agent", input: ["description": "run the migration check", "model": "sonnet", "prompt": subagentBrief])),
+      subagentChunk("I'll start with the migration file, then run its tests.", parent: "a1", id: "sa1"),
       update(tool("c1", "Read db/migrate.ts", kind: "read", status: "completed", text: "export async function migrate() {}", parent: "a1")),
       update(tool("c2", "bun test db/migrate.test.ts", kind: "execute", status: "completed",
         text: "```console\n✓ creates the tables\n✗ runs twice without error\n\n 1 pass, 1 fail\n```", parent: "a1")),
+      subagentChunk("The second run fails: one `CREATE TABLE` has no `IF NOT EXISTS`.", parent: "a1", id: "sa2"),
       update(tool("c3", "Edit src/fetch.ts", kind: "edit", status: "completed", diff: editDiff, parent: "a1")),
       update(tool("c4", "WebSearch: sql create table if not exists", kind: "fetch", status: "completed", text: "3 results", parent: "a1")),
       update(tool("a1", "run the migration check", kind: "think", status: "completed",
@@ -524,8 +538,12 @@ enum ChatFixture {
       update(tool("b1", "audit the seed scripts", kind: "think", status: "completed",
         text: "Async agent launched successfully. (This tool result is internal metadata for the host.)\nagentId: agent-b1", update: true, toolName: "Agent",
         input: ["description": "audit the seed scripts", "model": "haiku", "run_in_background": true, "prompt": "List the seed scripts that insert without a conflict clause."])),
+      subagentChunk("Seed scripts live in db/. ", parent: "b1", thought: true),
+      subagentChunk("Each insert needs a conflict clause or it fails on the second run.", parent: "b1", thought: true),
+      subagentChunk("Reading the seed scripts first.", parent: "b1", id: "sb1"),
       update(tool("d1", "Read db/seed.ts", kind: "read", status: "completed", text: "export const seed = []", parent: "b1")),
       update(tool("d2", "grep -n insert db/seed.ts", kind: "execute", status: "completed", text: "12: insert into users", parent: "b1")),
+      subagentChunk("`db/seed.ts` line 12 inserts users with no `ON CONFLICT`. Checking the users seed next.", parent: "b1", id: "sb2"),
       update(tool("d3", "Read db/seed-users.ts", kind: "read", status: "in_progress", parent: "b1")),
     ]
     lines.append(update(["sessionUpdate": "usage_update", "used": 30_000, "size": 1_000_000]))
@@ -1234,8 +1252,9 @@ public struct ChatFixtureRoot: View {
     case "send": initial = ChatFixture.sendModel()
     case "send-long", "send-long-top", "open-long", "open-long-kb": initial = ChatFixture.sendLongModel()
     case "open-replay", "open-replay-kb": initial = ChatFixture.sendLongModel(replayOver: 1.5)
-    case "subagents", "subagents-open", "subagents-open-top":
-      ChatFixture.openSubagents = mode != "subagents"
+    case "subagents", "subagents-open", "subagents-open-top", "subagents-chat", "subagents-chat-done":
+      ChatFixture.openSubagents = mode.hasPrefix("subagents-open")
+      ChatFixture.openSubagentChat = mode == "subagents-chat" ? "b1" : mode == "subagents-chat-done" ? "a1" : nil
       initial = ChatFixture.subagentsModel()
     case "branch-child":
       var journal = ChatJournal()
