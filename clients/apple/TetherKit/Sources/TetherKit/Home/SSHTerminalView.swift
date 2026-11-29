@@ -211,6 +211,9 @@ public struct SSHTerminalView: View {
         try? await Task.sleep(nanoseconds: 120_000_000_000)
       }
     }
+    .onChange(of: controller.planUsage.subscriptions.map(\.id)) { _, ids in
+      if let id = quotaDetail, !ids.contains(id) { quotaDetail = nil }
+    }
     .onChange(of: drawerOpen) { _, open in
       if open { focusedBeforeDrawer = focused } else if focusedBeforeDrawer, !content.showsChat { focused = true }
     }
@@ -268,6 +271,7 @@ public struct SSHTerminalView: View {
         .offset(x: reduceMotion && dragTranslation == nil ? 0 : -panelWidth * (1 - min(drawerProgress, 1)))
         .opacity(reduceMotion ? min(drawerProgress, 1) : 1)
         .allowsHitTesting(drawerProgress > 0)
+        .disabled(drawerProgress == 0)
         .accessibilityHidden(drawerProgress == 0)
     }
   }

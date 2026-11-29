@@ -85,6 +85,14 @@ struct ChatView: View {
     .onChange(of: model.link.phase, initial: true) { _, phase in
       arrivalFloor = ChatArrivalRule.floor(phase: phase, lastID: model.state.items.last?.id)
     }
+    // A finished turn's rows have arrived: folding and reopening them must not replay their entrance.
+    // After a beat, so the turn's last row still gets its own.
+    .task(id: model.state.turn) {
+      guard model.state.turn == .idle, arrivalFloor != nil else { return }
+      try? await Task.sleep(nanoseconds: 600_000_000)
+      guard !Task.isCancelled else { return }
+      arrivalFloor = ChatArrivalRule.floor(phase: model.link.phase, lastID: model.state.items.last?.id)
+    }
     .onChange(of: atBottom) { _, near in windowFollowing(near) }
     #if DEBUG
     .coordinateSpace(name: "probe-viewport")
