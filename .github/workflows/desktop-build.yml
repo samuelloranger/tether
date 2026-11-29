@@ -51,7 +51,7 @@ jobs:
       run:
         working-directory: clients/desktop
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.REF }}
           persist-credentials: false
@@ -129,7 +129,7 @@ jobs:
 
       # The MSIX is unsigned and its manifest publisher is not the unsigned-package
       # OID, so Windows will not install it; it does not ship.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tether-windows-${{ steps.ver.outputs.version }}
           path: |
@@ -148,7 +148,7 @@ jobs:
         shell: bash
         working-directory: clients/desktop
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.REF }}
           persist-credentials: false
@@ -211,7 +211,7 @@ jobs:
           [ "$CHANNEL" = edge ] && CHANNEL_ARG=(--channel linux-edge)
           PATH="$HOME/.dotnet/tools:$PATH" packaging/linux/package.sh ${{ steps.ver.outputs.version }} --skip-build "${CHANNEL_ARG[@]}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tether-linux-${{ steps.ver.outputs.version }}
           path: |
