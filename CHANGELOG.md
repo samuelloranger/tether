@@ -2,6 +2,27 @@
 
 One version ships every platform at once: iPhone, iPad and Mac through [TestFlight](https://testflight.apple.com/join/j7rPkfhq), Windows and Linux as installers on the [latest release](https://github.com/samuelloranger/tether/releases/latest). Each version's notes below are the same text as its GitHub release, without the per-release download instructions.
 
+## [6.9.0](https://github.com/samuelloranger/tether/releases/tag/v6.9.0) — 2026-11-30
+
+### New
+- **Urgent notifications break through a Focus.** Permission prompts and questions from an agent were already sent as time-sensitive, but iOS quietly delivered them as ordinary notifications. The app now holds the time-sensitive entitlement, so they reach you during a Focus. You can turn this off per app in Settings → Notifications → Tether → Time Sensitive Notifications.
+
+### Changed
+- **Chats move instead of jumping.** On iPhone, iPad and Mac, messages and tool calls that arrive while you watch fade and rise in, while history replayed on connect appears at once. Disclosure arrows turn, details open with a short reveal, and the send button, palettes, queued messages and the header badge ease between states.
+- **The drawer slides, and switching chats fades.** Both were meant to animate but looked instant. The drawer now slides in and out, a newly opened chat fades in as the drawer closes, and folding a project, the archive view and the undo banner animate too.
+- **Pull requests open faster in the Git screen.** A repository's allowed merge methods are remembered for an hour, so opening a pull request makes one call to GitHub instead of two in a row.
+
+### Fixed
+- On iPhone, iPad and Mac, a merge that GitHub refused no longer looks as if it succeeded in the Git screen.
+
+### Under the hood
+- No host update is needed.
+- The iPhone, iPad and Mac apps are built with the Xcode 27 SDK, which App Store Connect requires for uploads.
+
+Pull requests: #385, #386, #387, #388, #389, #390
+
+**Full Changelog**: https://github.com/samuelloranger/tether/compare/v6.8.0...v6.9.0
+
 ## [6.8.0](https://github.com/samuelloranger/tether/releases/tag/v6.8.0) — 2026-11-29
 
 ### New
