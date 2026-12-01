@@ -88,6 +88,8 @@ pub enum Next {
         cwd: String,
         load: Option<String>,
         multi: bool,
+        /// The host's `tether` always opens an attach with the replay-end header.
+        replay_end: bool,
         agent: &'static AgentProfile,
         start: StartOptions,
         /// Extra folders, absolute on the host.
@@ -139,6 +141,7 @@ pub struct NewChat {
     list_request: u64,
     reload_at: Option<Duration>,
     multi: bool,
+    replay_end: bool,
     /// Agent key → why the host can't run it, from the probe the dialog sends as it opens.
     unavailable: HashMap<&'static str, String>,
     scope: String,
@@ -221,6 +224,7 @@ impl NewChat {
             list_request: generation,
             reload_at: None,
             multi: false,
+            replay_end: false,
             unavailable: HashMap::new(),
             scope: String::new(),
             managed_state: ManagedState::default(),
@@ -954,6 +958,7 @@ impl NewChat {
             cwd,
             load: self.continuing.clone(),
             multi: self.multi,
+            replay_end: self.replay_end,
             agent: self.agent,
             start: self.options.start_options(),
             dirs: self.expanded_dirs(),
@@ -1110,6 +1115,7 @@ impl NewChat {
                     return self.stop(message);
                 }
                 self.multi = result.as_ref().is_ok_and(|o| host::host_multi_client(o));
+                self.replay_end = result.as_ref().is_ok_and(|o| host::host_replay_end(o));
                 if host::needs_home(&self.folder) || self.extras_need_home() {
                     return Next::Job(exec(self.request, Step::Home, host::HOME.to_string()));
                 }

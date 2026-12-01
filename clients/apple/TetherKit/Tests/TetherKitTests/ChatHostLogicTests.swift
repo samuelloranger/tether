@@ -122,6 +122,15 @@ final class ChatHostLogicTests: XCTestCase {
     XCTAssertTrue(link.settleIfQuiet(at: start.addingTimeInterval(41)), "a new dial forgets the announcement")
   }
 
+  func test_a_host_that_always_sends_the_header_arms_no_quiet_window_at_dial() {
+    var link = ChatLinkTracker()
+    let start = Date(timeIntervalSince1970: 1000)
+    link.dialSucceeded(at: start, headerExpected: true)
+    XCTAssertFalse(link.settleIfQuiet(at: start.addingTimeInterval(30)))
+    XCTAssertTrue(link.replayReached())
+    XCTAssertEqual(link.phase, .live)
+  }
+
   func test_reconnect_only_when_lost_and_not_already_dialing() {
     XCTAssertTrue(ChatReconnectPolicy.shouldReconnect(phase: .lost, dialInFlight: false, left: false))
     XCTAssertFalse(ChatReconnectPolicy.shouldReconnect(phase: .lost, dialInFlight: true, left: false))

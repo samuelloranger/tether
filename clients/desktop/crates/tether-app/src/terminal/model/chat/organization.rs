@@ -214,6 +214,7 @@ impl Chats {
                                 dialog.cwd,
                                 None,
                                 dialog.multi,
+                                false,
                                 dialog.agent,
                                 StartOptions::Stored,
                                 Default::default(),

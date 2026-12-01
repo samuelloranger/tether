@@ -50,10 +50,11 @@ final class ChatSessionModelTests: XCTestCase {
   }
 
   private func model(
-    _ dialer: Dialer, journal: ChatJournal = ACPFixture.journal, readOnly: Bool = false
+    _ dialer: Dialer, journal: ChatJournal = ACPFixture.journal, readOnly: Bool = false, replayEnd: Bool = false
   ) -> ChatSessionModel {
     let model = ChatSessionModel(
-      chatName: "chat-t", cwd: "/work/project", readOnly: readOnly, store: InMemoryChatJournalStore(journal)
+      chatName: "chat-t", cwd: "/work/project", readOnly: readOnly, store: InMemoryChatJournalStore(journal),
+      hostSendsReplayEnd: replayEnd
     ) { try dialer.dial(spawn: $0, from: $1) }
     model.holdBackgroundTime = { {} }
     return model
@@ -96,6 +97,45 @@ final class ChatSessionModelTests: XCTestCase {
     XCTAssertTrue(live)
     await connecting.value
     XCTAssertEqual(model.state.title, "Hello.txt to out.txt")
+    model.leave()
+  }
+
+  func test_a_host_that_sends_the_header_keeps_a_byte_less_dial_catching_up_until_it_arrives() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer, replayEnd: true)
+    let connecting = Task { await model.connect() }
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp, "a slow first line is not a finished replay")
+    XCTAssertFalse(model.canSend)
+    let log = ACPFixture.log()
+    stream.push(Data("{\"_tether\":{\"replayEnd\":\(log.count)}}\n".utf8) + log)
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_header_of_the_resume_offset_alone_goes_live() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer, replayEnd: true)
+    let connecting = Task { await model.connect() }
+    stream.push(Data("{\"_tether\":{\"replayEnd\":0}}\n".utf8))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_host_below_the_header_protocol_settles_a_byte_less_dial_on_the_quiet_window() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer)
+    let connecting = Task { await model.connect() }
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
     model.leave()
   }
 

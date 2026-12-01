@@ -441,26 +441,62 @@ func TestACPReplayEndHeaderNamesTheLogSizeTheReplayReaches(t *testing.T) {
 	}
 }
 
-func TestACPReplayEndIsNotAskedOfAHolderThatPredatesIt(t *testing.T) {
+func TestACPReplayEndIsSynthesizedForAHolderThatPredatesIt(t *testing.T) {
 	acpEnv(t)
 	cleanupSession(t, "o")
-	p := startAttach(t, "o", "--spawn", echoAgent)
-	_ = p.stdin.Close()
-	p.exitCode(t)
-	m, err := readACPMeta("o")
-	if err != nil || !m.ReplayEnd {
-		t.Fatalf("a holder started by this build announces the handshake: %v %+v", err, m)
-	}
+	p := startAttach(t, "o", "--spawn", `echo first; sleep 30`)
+	p.readLine(t)
+	waitFor(t, "the daemon's meta", func() bool {
+		m, err := readACPMeta("o")
+		return err == nil && m.ReplayEnd
+	})
+	m, _ := readACPMeta("o")
 	m.ReplayEnd = false
 	if err := writeACPMeta(m); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(replayEndEnv, "1")
 	q := startAttach(t, "o", "--from", "0")
-	_ = q.stdin.Close()
-	if got := q.readAll(t); strings.Contains(got, "replayEnd") {
-		t.Fatalf("an older holder would drop the handshake, got %q", got)
+	if got, want := q.readLine(t), replayEndHeader(int64(len("first\n"))); got != want {
+		t.Fatalf("an older holder would drop the handshake; the log size stands in, got %q want %q", got, want)
 	}
+	if got := q.readLine(t); got != "first\n" {
+		t.Fatalf("then the log, got %q", got)
+	}
+}
+
+func TestACPReplayEndIsSynthesizedForAnEndedChat(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "e")
+	p := startAttach(t, "e", "--spawn", "echo echo:one")
+	p.readAll(t)
+	p.exitCode(t)
+	waitFor(t, "the chat to end", func() bool {
+		m, err := readACPMeta("e")
+		return err == nil && m.State == "ended"
+	})
+	t.Setenv(replayEndEnv, "1")
+	q := startAttach(t, "e", "--from", "0")
+	_ = q.stdin.Close()
+	if got, want := q.readAll(t), replayEndHeader(int64(len("echo:one\n")))+"echo:one\n"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestACPDaemonAnnouncesReplayEndItself(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "d")
+	m, err := spawnACPDaemon("d", `sleep 30`, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ReplayEnd {
+		t.Fatal("the spawner's meta must not claim what the daemon process has not set")
+	}
+	waitFor(t, "the daemon to announce", func() bool {
+		cur, err := readACPMeta("d")
+		return err == nil && cur.ReplayEnd
+	})
 }
 
 func TestLogCounterSkipsTheHeaderLine(t *testing.T) {

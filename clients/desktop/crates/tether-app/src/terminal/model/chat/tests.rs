@@ -100,9 +100,14 @@ impl Harness {
 
     /// Opens a new chat in `~/proj` through the host checks and returns its name.
     fn new_chat(&mut self) -> String {
+        self.new_chat_checked(CHECK_OK)
+    }
+
+    /// `check` is what the host probe answered.
+    fn new_chat_checked(&mut self, check: &str) -> String {
         self.run(|c, now, out| c.open_new_chat(0, "~/proj".into(), now, out));
         self.msg(ChatMsg::NewChatStart);
-        self.exec(|t| matches!(t, ExecTag::NewChat { .. }), CHECK_OK);
+        self.exec(|t| matches!(t, ExecTag::NewChat { .. }), check);
         self.exec(|t| matches!(t, ExecTag::NewChat { .. }), "/home/sam");
         self.exec(
             |t| {
@@ -450,6 +455,57 @@ fn a_stalled_replay_stays_held_until_the_hosts_announced_end_arrives() {
             .any(|w| w.contains("\"method\":\"session/prompt\"")),
         "{writes:?}"
     );
+}
+
+const CHECK_HEADER: &str = "tether=found\nversion={\"name\":\"tether\",\"protocol\":3}\nnode=ok\n";
+
+fn pump_idle(h: &mut Harness, secs: u64) {
+    for _ in 0..secs {
+        h.now += 1000;
+        h.run(|c, now, out| c.on_tick(now, out));
+    }
+}
+
+const INIT_RESULT: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#;
+const NEW_RESULT: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#;
+
+fn prompt_written(h: &mut Harness) -> bool {
+    h.msg(ChatMsg::DraftEdited {
+        text: "hi".into(),
+        cursor_byte: 2,
+    });
+    h.msg(ChatMsg::Send);
+    h.writes()
+        .iter()
+        .any(|w| w.contains("\"method\":\"session/prompt\""))
+}
+
+#[test]
+fn a_host_that_sends_the_header_keeps_a_byte_less_dial_catching_up_until_it_arrives() {
+    let mut h = Harness::new();
+    let name = h.new_chat_checked(CHECK_HEADER);
+    let (_, generation, _) = h.open_stream();
+    pump_idle(&mut h, 1);
+    let phase = |h: &Harness| h.chats.sessions[&name].link.phase();
+    assert_eq!(
+        phase(&h),
+        tether_core::acp::format::Phase::CatchingUp,
+        "a slow first line is not a finished replay"
+    );
+    h.feed(&name, generation, r#"{"_tether":{"replayEnd":0}}"#);
+    assert_eq!(phase(&h), tether_core::acp::format::Phase::Live);
+}
+
+#[test]
+fn a_host_below_the_header_protocol_settles_a_byte_less_dial_on_the_quiet_window() {
+    let mut h = Harness::new();
+    let name = h.new_chat();
+    let (_, generation, _) = h.open_stream();
+    h.feed(&name, generation, INIT_RESULT);
+    h.writes();
+    h.feed(&name, generation, NEW_RESULT);
+    pump_idle(&mut h, 1);
+    assert!(prompt_written(&mut h));
 }
 
 #[test]

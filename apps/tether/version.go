@@ -9,8 +9,9 @@ import (
 
 // protocol is bumped when a command or wire format the app depends on changes; the app
 // refuses a host whose protocol is lower than it requires. 2: several clients can attach to
-// one acp session at once (attach --client, `_tether/client` echoes).
-const protocol = 2
+// one acp session at once (attach --client, `_tether/client` echoes). 3: with
+// TETHER_ACP_REPLAY_END set, `acp attach` always prints the replay-end header as its first line.
+const protocol = 3
 
 // version is set by the installer with -ldflags "-X main.version=...".
 var version = "dev"

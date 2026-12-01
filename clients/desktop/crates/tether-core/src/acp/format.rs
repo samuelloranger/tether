@@ -544,9 +544,10 @@ pub enum Phase {
     Ended,
 }
 
-/// shortcut: for a holder that predates the replay-end header, the replay is taken as over once
-/// it has been quiet this long, so a link that stalls longer goes live early. Drop it when no
-/// supported host runs a `tether` older than the header.
+/// shortcut: for a host below `host::REPLAY_END_PROTOCOL`, or one never probed (a reopened chat),
+/// the replay is taken as over once it has been quiet this long, so a link that stalls longer goes
+/// live early. Drop it once the probe result reaches every dial and no supported host runs an
+/// older `tether`.
 pub const SETTLE_WINDOW: Duration = Duration::from_millis(400);
 
 /// Tracks the replay window after a (re)connect. The holder replays its log and says where the
@@ -602,9 +603,15 @@ impl LinkTracker {
     }
 
     pub fn dial_succeeded(&mut self, now: Duration) {
+        self.dial_succeeded_with(now, false);
+    }
+
+    /// `header_expected`: the host always opens with the replay-end header, so no quiet window
+    /// runs and the link stays catching up until the header's size is reached.
+    pub fn dial_succeeded_with(&mut self, now: Duration, header_expected: bool) {
         self.phase = Phase::CatchingUp;
         self.last_activity = Some(now);
-        self.end_announced = false;
+        self.end_announced = header_expected;
     }
 
     /// The holder named where its replay ends: the quiet window no longer decides.

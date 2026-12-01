@@ -24,6 +24,9 @@ macro_rules! tether_acp {
 /// read the login profile that usually puts it there.
 pub const TETHER: &str = tether_acp!();
 
+/// From this protocol `attach` always answers `TETHER_ACP_REPLAY_END` with the replay-end header.
+pub const REPLAY_END_PROTOCOL: i64 = 3;
+
 /// Asks an attach for the header that says where the replay ends; an older `tether` ignores it.
 const REPLAY_END_ENV: &str = "TETHER_ACP_REPLAY_END=1";
 
@@ -938,12 +941,19 @@ pub fn agent_unavailable(output: &str, agent: &AgentProfile, host: &str) -> Opti
 
 /// Whether the host's `tether` starts holders that take several clients.
 pub fn host_multi_client(output: &str) -> bool {
+    host_protocol_at_least(output, MULTI_CLIENT_PROTOCOL)
+}
+
+/// Whether the host's `tether` always opens an attach with the replay-end header.
+pub fn host_replay_end(output: &str) -> bool {
+    host_protocol_at_least(output, REPLAY_END_PROTOCOL)
+}
+
+fn host_protocol_at_least(output: &str, minimum: i64) -> bool {
     lines_of(output)
         .filter_map(|l| l.trim().strip_prefix("version="))
         .filter_map(|json| serde_json::from_str::<Version>(json).ok())
-        .any(|v| {
-            v.name.as_deref() == Some("tether") && v.protocol.unwrap_or(0) >= MULTI_CLIENT_PROTOCOL
-        })
+        .any(|v| v.name.as_deref() == Some("tether") && v.protocol.unwrap_or(0) >= minimum)
 }
 
 pub fn host_problem_message(problems: &[HostProblem], host: &str) -> Option<String> {
@@ -1609,6 +1619,13 @@ mod tests {
 
     #[test]
     fn a_protocol_two_host_starts_shared_holders() {
+        assert!(!host_replay_end(OURS));
+        assert!(!host_replay_end(
+            "tether=found\nversion={\"name\":\"tether\",\"protocol\":2}\n"
+        ));
+        assert!(host_replay_end(
+            "tether=found\nversion={\"name\":\"tether\",\"protocol\":3}\n"
+        ));
         assert!(!host_multi_client(OURS));
         assert!(host_multi_client(
             "tether=found\nversion={\"name\":\"tether\",\"version\":\"v6.2.0\",\"protocol\":2}\nnode=ok\n"

@@ -148,6 +148,8 @@ struct ChatRoute: Hashable, Identifiable {
   var loadSessionId: String?
   /// The chat's holder takes several clients: this phone names itself to it.
   var multiClient = false
+  /// The host's `tether` always opens an attach with the replay-end header (from the host check; a route that skipped the check leaves it off).
+  var replayEnd = false
   /// Another client started the chat: no spawn and no handshake, the session comes from the log.
   var join = false
   /// The agent's key; nil for one this app does not know (an existing chat only).
@@ -201,9 +203,10 @@ struct ChatRoute: Hashable, Identifiable {
 
 /// Tracks the replay window after a (re)connect. The holder replays its log and says where the
 /// replay ends; the link is live once the received bytes reach that.
-/// shortcut: a holder that predates the replay-end header says nothing, so its replay is taken as
-/// over after `settleWindow` without new state, and a link that stalls longer goes live early.
-/// Drop the window when no supported host runs a `tether` older than the header.
+/// shortcut: a host below `ACPHostCheck.replayEndProtocol`, or one never probed (a reopened chat),
+/// sends no header the client can count on, so its replay is taken as over after `settleWindow`
+/// without new state, and a link that stalls longer goes live early. Drop the window once the
+/// probe result reaches every dial and no supported host runs an older `tether`.
 struct ChatLinkTracker: Equatable, Sendable {
   /// `ended` is the host's own word that the agent is gone for good; `lost` is only a dropped connection.
   enum Phase: Equatable, Sendable { case connecting, catchingUp, live, lost, ended }
@@ -221,10 +224,12 @@ struct ChatLinkTracker: Equatable, Sendable {
   mutating func connectionLost() { if phase != .ended { phase = .lost } }
   mutating func ended() { phase = .ended }
 
-  mutating func dialSucceeded(at now: Date) {
+  /// `headerExpected`: the host always opens with the replay-end header, so no quiet window runs
+  /// and the link stays catching up until the header's size is reached.
+  mutating func dialSucceeded(at now: Date, headerExpected: Bool = false) {
     phase = .catchingUp
     lastActivity = now
-    endAnnounced = false
+    endAnnounced = headerExpected
   }
 
   /// The holder named where its replay ends: the quiet window no longer decides.

@@ -53,7 +53,7 @@ type acpMeta struct {
 	Tasks int    `json:"tasks,omitempty"`
 	// MultiClient is set by a daemon that lets several clients attach and echoes named ones.
 	MultiClient bool `json:"multiClient,omitempty"`
-	// ReplayEnd is set by a daemon that answers a "replay-end" handshake with the log size the replay reaches (absent from older ones).
+	// ReplayEnd is set by the daemon process itself when it answers a "replay-end" handshake with the log size the replay reaches (absent from older ones).
 	ReplayEnd bool `json:"replayEnd,omitempty"`
 	// AgentVersion is the adapter version a `tether acp agent` spawn started with; it holds for the chat's life.
 	AgentVersion string `json:"agentVersion,omitempty"`
@@ -172,6 +172,18 @@ func replayEndHeader(size int64) string {
 	return fmt.Sprintf("{\"_tether\":{\"replayEnd\":%d}}\n", size)
 }
 
+// writeSyntheticReplayEnd stands in for a holder that cannot name its replay's end: the log size
+// as it is now. What the log grows by afterwards reaches the client as live output, the same as
+// with the holder's own header.
+func writeSyntheticReplayEnd(name string, w io.Writer) error {
+	var size int64
+	if st, err := os.Stat(filepath.Join(acpDir(name), "out.log")); err == nil {
+		size = st.Size()
+	}
+	_, err := io.WriteString(w, replayEndHeader(size))
+	return err
+}
+
 func acpAttach(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("usage: acp attach <name> [--spawn CMD] [--cwd DIR] [--from N] [--linger D] [--client ID] [--revive]")
@@ -205,7 +217,13 @@ func acpAttach(args []string) error {
 	if *revive && m == nil {
 		return errNoSession
 	}
+	askEnd := os.Getenv(replayEndEnv) != ""
 	if m != nil && m.State == "ended" && (!*revive || *spawn == "") {
+		if askEnd {
+			if err := writeSyntheticReplayEnd(name, os.Stdout); err != nil {
+				return err
+			}
+		}
 		return replayEnded(name, *from, os.Stdout, os.Stderr)
 	}
 	if m == nil || !metaRunning(m) {
@@ -218,9 +236,18 @@ func acpAttach(args []string) error {
 		if m, err = spawnACPDaemon(name, *spawn, *cwd, *revive); err != nil {
 			return err
 		}
+		if cur, err := readACPMeta(name); err == nil {
+			m = cur
+		}
 	}
-	// Only a holder that knows the handshake is asked for the header: an older one drops the connection.
-	wantEnd := os.Getenv(replayEndEnv) != "" && m.ReplayEnd
+	// A client that asked always gets the header first. Only a holder that knows the handshake
+	// is asked for its own: an older one drops the connection, so the log size stands in.
+	wantEnd := askEnd && m.ReplayEnd
+	if askEnd && !wantEnd {
+		if err := writeSyntheticReplayEnd(name, os.Stdout); err != nil {
+			return err
+		}
+	}
 	return attachConn(m.Sock, *from, *linger, name, *client, wantEnd)
 }
 
@@ -296,6 +323,11 @@ func attachConn(sock string, from int64, linger time.Duration, name, client stri
 	if err != nil {
 		// The daemon may have finished and closed its socket since we last looked.
 		if m, merr := readACPMeta(name); merr == nil && m.State == "ended" {
+			if replayEnd {
+				if err := writeSyntheticReplayEnd(name, os.Stdout); err != nil {
+					return err
+				}
+			}
 			return replayEnded(name, from, os.Stdout, os.Stderr)
 		}
 		return err
@@ -351,7 +383,7 @@ func spawnACPDaemon(name, spawn, cwd string, keepLog bool) (*acpMeta, error) {
 	if cwd == "" {
 		cwd, _ = os.UserHomeDir()
 	}
-	m := &acpMeta{Name: name, Spawn: spawn, Cwd: cwd, Created: time.Now().Unix(), State: "running", Sock: acpSockPath(name), ReplayEnd: true}
+	m := &acpMeta{Name: name, Spawn: spawn, Cwd: cwd, Created: time.Now().Unix(), State: "running", Sock: acpSockPath(name)}
 	if err := writeACPMeta(m); err != nil {
 		return nil, err
 	}
@@ -556,6 +588,7 @@ func acpDaemon(name string) error {
 	pw.Close()
 	m.Pid = os.Getpid()
 	m.MultiClient = true
+	m.ReplayEnd = true
 	if a, ok := lookupManagedAgent(managedSpawnKey(m.Spawn)); ok {
 		m.AgentVersion = a.running()
 	}
