@@ -59,3 +59,7 @@ apps/tether/tether
 
 # Written by Claude Code when it loads a mod; regenerated per build.
 integrations/claude-code/*/.claude-plugin/types/
+
+# Python bytecode
+__pycache__/
+*.pyc
