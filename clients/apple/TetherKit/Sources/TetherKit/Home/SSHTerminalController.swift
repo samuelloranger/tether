@@ -410,6 +410,7 @@ public final class SSHTerminalController {
   }
 
   /// Once per screen; a registration that fails is tried again on the next connect.
+  /// shortcut: a non-zero exit on the host is not seen as a failure (#395).
   private func schedulePushRegister() {
     guard !didRegisterPush, let id = pushIdentity else { return }
     didRegisterPush = true

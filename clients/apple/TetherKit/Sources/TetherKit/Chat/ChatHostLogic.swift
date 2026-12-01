@@ -197,8 +197,9 @@ struct ChatRoute: Hashable, Identifiable {
   }
 }
 
-/// Tracks the replay window after a (re)connect. The holder replays its whole log, so the
-/// transcript is only trustworthy once no new state has arrived for `settleWindow`.
+/// Tracks the replay window after a (re)connect. The holder replays its whole log.
+/// shortcut: the replay's end is guessed from `settleWindow` without new state, so a link that
+/// stalls mid-replay goes live early. Replace with an end marker from the holder (#392).
 struct ChatLinkTracker: Equatable, Sendable {
   /// `ended` is the host's own word that the agent is gone for good; `lost` is only a dropped connection.
   enum Phase: Equatable, Sendable { case connecting, catchingUp, live, lost, ended }

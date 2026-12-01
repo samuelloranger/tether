@@ -1133,6 +1133,7 @@ public struct SSHTerminalView: View {
 
   /// A desktop terminal takes typing without a click. Flipped off and on because the
   /// bridge only reacts to a change of the binding.
+  /// shortcut: an 80 ms timer stands in for a focus request the bridge can see (#396).
   private func refocusOnMac() {
     guard tabs != nil, !modalOpen else { return }
     focused = false

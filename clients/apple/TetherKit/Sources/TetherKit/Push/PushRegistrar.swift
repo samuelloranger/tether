@@ -45,8 +45,9 @@ public final class PushRegistrar {
   /// connection to register from.
   private nonisolated static let registeredHosts = LockedBox(Set<String>())
 
-  /// One-off registration for a host opened without a terminal. Best-effort, once per host
-  /// per launch.
+  /// One-off registration for a host opened without a terminal, once per host per launch.
+  /// shortcut: output and exit status are discarded, so a host without `tether` counts as
+  /// registered (#395).
   nonisolated static func registerOverSSH(
     identity: PushIdentity, config: SSHConnectionConfig, store: HostKeyStore
   ) async {
