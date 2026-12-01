@@ -48,6 +48,93 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
     await controller.leave()
   }
 
+  func test_a_push_registration_that_fails_is_tried_again_on_the_next_connect() async {
+    let first = ScriptedByteStream()
+    let second = ScriptedByteStream()
+    let script = DialScript([first, second])
+    let registers = LockedBox(0)
+    let failing = LockedBox(true)
+    let execResult: (String) throws -> String = { command in
+      guard command.contains(" register ") else { return "" }
+      registers.update { $0 += 1 }
+      if failing.update({ $0 }) { throw SSHConnectError.transport("dropped") }
+      return ""
+    }
+    let store = InMemoryHostKeyStore()
+    let controller = SSHTerminalController(
+      title: "test", config: config, hostKeyStore: store, attach: "work",
+      pushIdentity: .init(token: "t", secretKey: "k", label: "phone"),
+      dial: { try await script.dial($0, $1) },
+      // A redial cuts the control session; the next command opens a new one.
+      control: ControlConnection(config: config, store: store) {
+        let ops = FakeOps()
+        ops.execResult = execResult
+        return ops
+      })
+      .creating("work")
+    await controller.connect()
+    let tried = await eventually { registers.update { $0 } >= 1 }
+    XCTAssertTrue(tried)
+    // Lets a control-session retry of the failed attempt land before counting.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let failedAttempts = registers.update { $0 }
+    failing.update { $0 = false }
+
+    await first.close()
+    let retried = await eventually {
+      script.dials == 2 && registers.update { $0 } > failedAttempts
+    }
+    XCTAssertTrue(retried, "a registration that failed must not count as done")
+    await controller.leave()
+  }
+
+  func test_a_listing_without_the_attached_session_is_asked_again() async {
+    let ops = FakeOps()
+    let listings = LockedBox(0)
+    ops.execResult = { command in
+      guard command.hasSuffix(" ls") else { return "" }
+      let n = listings.update { $0 += 1; return $0 }
+      let other = "name=other\tpid=1\tclients=0\tcreated=0\tcwd=x\n"
+      // The connect's own refresh takes one of these: both must still be asked again.
+      return n <= 2 ? other : other + "name=work\tpid=2\tclients=1\tcreated=0\tcwd=x\n"
+    }
+    let controller = makeController(DialScript([ScriptedByteStream()]), ops)
+    await controller.connect()
+    await controller.refreshSessions()
+    XCTAssertEqual(controller.sessions.map(\.name).sorted(), ["other", "work"])
+    await controller.leave()
+  }
+
+  private func countingDials(_ fail: @escaping @Sendable (Int) -> SSHConnectError?) -> (SSHTerminalController, LockedBox<Int>) {
+    let dials = LockedBox(0)
+    let store = InMemoryHostKeyStore()
+    let controller = SSHTerminalController(
+      title: "test", config: config, hostKeyStore: store, attach: "work",
+      dial: { _, _ in
+        let n = dials.update { $0 += 1; return $0 }
+        if let error = fail(n) { throw error }
+        return ScriptedByteStream()
+      },
+      control: ControlConnection(config: config, store: store) { FakeOps() })
+      .creating("work")
+    return (controller, dials)
+  }
+
+  func test_a_rejected_credential_is_not_tried_again() async {
+    let (controller, dials) = countingDials { _ in .auth(.allFailed(detail: nil)) }
+    await controller.connect()
+    XCTAssertEqual(dials.update { $0 }, 1, "each try counts against the host's ban limit")
+    guard case .failed = controller.status else { return XCTFail("\(controller.status)") }
+  }
+
+  func test_a_dropped_connect_is_tried_again() async {
+    let (controller, dials) = countingDials { $0 < 3 ? .transport("connection reset") : nil }
+    await controller.connect()
+    XCTAssertEqual(dials.update { $0 }, 3)
+    XCTAssertEqual(controller.status, .connected)
+    await controller.leave()
+  }
+
   func test_a_redial_after_a_drop_resets_the_control_connection() async {
     let first = ScriptedByteStream()
     let second = ScriptedByteStream()

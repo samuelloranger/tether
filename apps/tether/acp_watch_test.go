@@ -183,6 +183,37 @@ func TestACPNoPushWhenClientAttached(t *testing.T) {
 	}
 }
 
+func TestACPPushDuringHandshakeWaitsForTheHandshakeNotTheGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		attaches bool
+	}{{"client registers", true}, {"client turned away", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &acpDaemonState{live: map[*acpClient]struct{}{}, handshaking: 1}
+			var mu sync.Mutex
+			pushed := false
+			start := time.Now()
+			s.whenDetached(func() bool { return true }, func() { mu.Lock(); pushed = true; mu.Unlock() })
+			time.Sleep(20 * time.Millisecond)
+			s.mu.Lock()
+			if tc.attaches {
+				s.live[&acpClient{}] = struct{}{}
+			}
+			s.handshakeDoneLocked()
+			s.mu.Unlock()
+			s.pushes.Wait()
+			if waited := time.Since(start); waited >= acpHandshakeGrace {
+				t.Fatalf("waited %v: the grace ran out instead of the handshake ending", waited)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if pushed == tc.attaches {
+				t.Fatalf("pushed = %v with attached = %v", pushed, tc.attaches)
+			}
+		})
+	}
+}
+
 func TestACPNoDuplicatePushOnReplayOrRestart(t *testing.T) {
 	acpEnv(t)
 	fr := newFakeRelay(t, 200)

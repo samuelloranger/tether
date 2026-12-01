@@ -376,7 +376,8 @@ type acpDaemonState struct {
 	endReason string    // why the daemon ended the agent itself, guarded by mu
 	activity  time.Time // last agent output or busy moment, guarded by mu
 
-	handshaking int // connections accepted whose first line is not read yet, guarded by mu
+	handshaking int           // connections accepted but not yet registered or turned away, guarded by mu
+	handshook   chan struct{} // closed when a handshake ends, made by a push waiting on one, guarded by mu
 	// copilot asks the agent for assistant.idle; dropAnswers are prompts the holder answered for it.
 	copilot       bool
 	dropAnswers   map[string]bool   // guarded by mu
@@ -599,6 +600,9 @@ func acpDaemon(name string) error {
 	ln.Close()
 	waitTimeout(&s.pushes, 15*time.Second)
 
+	// shortcut: polls the client count every 20 ms for up to 3 s. A WaitGroup can't replace it
+	// while a client mid-handshake may still register; signal on the count reaching zero if
+	// shutdown latency ever matters.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		s.mu.Lock()
@@ -617,15 +621,26 @@ func (s *acpDaemonState) serve(conn net.Conn) {
 	s.mu.Lock()
 	s.handshaking++
 	s.mu.Unlock()
+	// The handshake ends in the same locked step that registers the client, so a push never
+	// sees it as neither dialing nor attached. Every other exit ends it here.
+	shaking := true
+	defer func() {
+		if shaking {
+			s.mu.Lock()
+			s.handshakeDoneLocked()
+			s.mu.Unlock()
+		}
+	}()
 	line, err := r.ReadString('\n')
-	s.mu.Lock()
-	s.handshaking--
-	s.mu.Unlock()
 	if err != nil {
 		conn.Close()
 		return
 	}
 	if rest, ok := strings.CutPrefix(line, "answer "); ok {
+		s.mu.Lock()
+		s.handshakeDoneLocked()
+		s.mu.Unlock()
+		shaking = false
 		s.control(conn, rest)
 		return
 	}
@@ -659,6 +674,8 @@ func (s *acpDaemonState) serve(conn net.Conn) {
 	}
 	s.live[me] = struct{}{}
 	s.clients++
+	s.handshakeDoneLocked()
+	shaking = false
 	s.mu.Unlock()
 	s.syncAttached()
 	defer func() {

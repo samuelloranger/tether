@@ -138,12 +138,6 @@ impl RusshConnection {
             )
             .await
             .map_err(t)?;
-        // shortcut: russh's window_change only queues the message for the shared session task,
-        // with no ack; eight yields let it go out before the caller writes. Wait on the session
-        // task explicitly if a first frame is ever seen drawn at the previous size.
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
         Ok(PtyChannel {
             writer: PtyWriter {
                 half: Arc::new(Mutex::new(Some(Arc::new(write)))),

@@ -55,6 +55,14 @@ async fn pty_is_requested_at_the_grid_size_then_the_size_is_pushed() {
     let (server, conn) = signed_in().await;
     let mut pty = conn.open_pty(SIZE).await.unwrap();
     read_until(&mut pty.events, "ready 0").await;
+    // The server answers the shell request before the window change that follows it lands.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while server.state.lock().unwrap().window_changes.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the window change never reached the server");
     let state = server.state.lock().unwrap();
     assert_eq!(state.ptys, vec![(120, 40)]);
     assert_eq!(state.window_changes, vec![(120, 40)]);
