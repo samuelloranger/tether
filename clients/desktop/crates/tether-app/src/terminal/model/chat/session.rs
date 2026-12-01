@@ -1310,8 +1310,8 @@ impl Session {
         self.touched();
     }
 
-    /// The chat fell out of the live cap or the terminal connection dropped: the socket goes,
-    /// and coming back is a clean resume.
+    /// Drops the socket, so coming back is a clean resume: a chat out of the live cap, a lost
+    /// terminal connection, and `resume` / `leave` before they redial or close.
     pub fn background(&mut self, ctx: &mut Ctx<'_>) {
         if self.left {
             return;
