@@ -138,10 +138,6 @@ impl RusshConnection {
             )
             .await
             .map_err(t)?;
-        // Give the shared session task a tick to flush the window-change before we return.
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
         Ok(PtyChannel {
             writer: PtyWriter {
                 half: Arc::new(Mutex::new(Some(Arc::new(write)))),

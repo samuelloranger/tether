@@ -1,6 +1,8 @@
 import Foundation
 
 enum SSHRandomart {
+  static let startMark = 15
+  static let endMark = 16
   private static let width = 17
   private static let height = 9
 
@@ -20,8 +22,8 @@ enum SSHRandomart {
         bits >>= 2
       }
     }
-    field[height / 2][width / 2] = 15 // start
-    field[y][x] = 16 // end
+    field[height / 2][width / 2] = startMark
+    field[y][x] = endMark
     return field
   }
 }

@@ -27,11 +27,11 @@ impl TerminalModel {
         self.chats.set_defaults(defaults);
     }
 
-    /// `scope` is `host:port`, the key the options cache is stored under.
     pub fn set_chat_managed(&mut self, state: tether_core::acp::versions::ManagedState) {
         self.chats.set_managed(state);
     }
 
+    /// `scope` is `host:port`, the key the options cache is stored under.
     pub fn set_chat_options(&mut self, cache: OptionsCache, scope: &str, last_agent: &str) {
         self.chats.set_options_cache(cache, scope, last_agent);
     }

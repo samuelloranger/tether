@@ -499,8 +499,8 @@ fn aa_line(cell: &mut Cell, x0: f32, y0: f32, x1: f32, y1: f32, t: f32) {
     }
 }
 
-/// Block elements U+2580–259F, drawn in integer cell fractions exactly as
-/// they always were, so neighbouring cells tile without seams.
+/// Block elements U+2580–259F, drawn in integer cell fractions so neighbouring
+/// cells tile without seams.
 fn blocks(cell: &mut Cell, cp: u32) {
     let (w, h) = (cell.w, cell.h);
     let rgb = cell.rgb;

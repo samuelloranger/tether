@@ -42,8 +42,8 @@ impl DiffCounts {
         if let Some(known) = self.0.get(&key) {
             return known.clone();
         }
-        // shortcut: a long session drops the whole cache, not the oldest entries; the next
-        // redraw refills it.
+        // shortcut: past 512 entries the whole cache drops, not the oldest; the next redraw
+        // refills it. Switch to LRU eviction if redraws after a drop show up as slow.
         if self.0.len() > 512 {
             self.0.clear();
         }

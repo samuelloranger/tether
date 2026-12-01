@@ -412,6 +412,7 @@ final class ChatSessionModel {
   }
 
   /// The log's identity comes from `acp ls`; a chat the dial just spawned may not be listed yet.
+  /// shortcut: three fixed 1.5 s waits for it to appear; see #394.
   private func learnIdentity(of client: ACPClient, from first: Task<ACPChatSummary?, Never>, retry: Bool) {
     guard let inspect else { return }
     Task {

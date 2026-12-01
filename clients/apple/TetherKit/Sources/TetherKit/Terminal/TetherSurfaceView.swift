@@ -750,7 +750,7 @@ public final class TetherSurfaceView: UIView {
       )
       scrollRemainder = result.remainder
       if result.lines != 0 {
-        // touchScrollLines matches xterm; scrollViewport counts into history.
+        // TouchScrollModel.lines uses xterm's sign; scrollViewport counts into history.
         onScrollLines?(Int32(-result.lines))
       }
       applyScrollOffset()

@@ -42,8 +42,7 @@ jobs:
           ../../node_modules/.bin/tsc --noEmit -p tsconfig.test.json
           bun test
 
-  # Host CLI: the Go encrypted-push tool (apps/tether). Build, vet, and
-  # run its crypto/devices tests.
+  # Host CLI: the Go host tool (apps/tether). Build, vet and test it, then the installer test.
   host-tools:
     runs-on: ubuntu-latest
     steps:
@@ -175,8 +174,6 @@ jobs:
             clients/desktop/dist/Tether-*-x64.msix
           if-no-files-found: error
 
-  # The desktop client builds, lints and tests on Linux as well as Windows, and ships there
-  # as an AppImage.
   # Clippy for the Windows target, cross-checked from Linux: a third compile on the Windows
   # runner cost more than the whole job takes here.
   windows-lint:
@@ -213,6 +210,8 @@ jobs:
       - name: Clippy
         run: cargo xwin clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings
 
+  # The desktop client builds, lints and tests on Linux as well as Windows, and ships there
+  # as an AppImage.
   desktop-linux:
     runs-on: ubuntu-latest
     container: ubuntu:24.04

@@ -319,7 +319,6 @@ pub enum ChatMsg {
     NewChatAddFolder(String),
     NewChatRemoveFolder(usize),
     NewChatToggleServer(String),
-    /// Opens or closes the Add server form.
     NewChatServerForm(bool),
     NewChatSaveServer {
         name: String,

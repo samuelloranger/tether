@@ -773,7 +773,7 @@ mod tests {
     }
 }
 
-/// The font page's column, less nothing: chips fill it edge to edge.
+/// The font page's full column width: chips fill it edge to edge.
 const SUGGESTION_WIDTH: f32 = 520.0;
 
 /// Slint has no wrapping layout, so suggestions are packed into rows here. A chip is its

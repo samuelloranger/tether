@@ -155,7 +155,7 @@ impl TerminalModel {
 
     pub(crate) fn on_style(&mut self, style: TermStyle, now: Duration, fx: &mut Vec<Effect>) {
         if !std::ptr::eq(style.theme, self.style.theme) {
-            // M4 keeps each tab's OSC 4 overrides across a theme change.
+            // set_theme swaps the base palette only: each tab's OSC 4 overrides survive it.
             for tab in self.tabs.values_mut() {
                 tab.term.set_theme(style.theme);
             }

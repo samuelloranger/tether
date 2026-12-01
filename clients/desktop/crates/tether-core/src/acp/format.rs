@@ -544,11 +544,12 @@ pub enum Phase {
     Ended,
 }
 
-/// How long the replay must stay quiet before the transcript is trusted.
+/// shortcut: how long the replay must stay quiet before the transcript is trusted; a link that
+/// stalls longer goes live early. Replace with an end marker from the holder (#392).
 pub const SETTLE_WINDOW: Duration = Duration::from_millis(400);
 
-/// Tracks the replay window after a (re)connect. The holder replays its whole log, so the
-/// transcript is only trustworthy once no new state has arrived for `SETTLE_WINDOW`. Times are
+/// Tracks the replay window after a (re)connect. The holder replays its whole log, and the
+/// transcript is trusted once no new state has arrived for `SETTLE_WINDOW`. Times are
 /// durations since any fixed start the caller keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkTracker {

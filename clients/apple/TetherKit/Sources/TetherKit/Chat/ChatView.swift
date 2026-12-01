@@ -1253,7 +1253,7 @@ struct PermissionCard: View {
     }
   }
 
-  /// Up to five lines: the first removed ones, then the added ones, so a rewrite shows both sides.
+  /// Up to five lines (three at accessibility sizes): the first removed ones, then the added ones, so a rewrite shows both sides.
   private func previewRows(_ file: DiffFile) -> [DiffRow] {
     let total = dynamicTypeSize.isAccessibilitySize ? 3 : 5
     let removed = Array(file.rows.filter { $0.kind == .removed }.prefix(2))

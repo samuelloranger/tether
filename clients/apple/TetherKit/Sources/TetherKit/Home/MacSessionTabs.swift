@@ -169,6 +169,7 @@ public final class MacSessionTabs {
     teardown(state.open(name))
     ensureController(for: name, creating: true)
     Task {
+      // shortcut: a fixed wait for the host to list the new session; see #394.
       try? await Task.sleep(nanoseconds: 1_500_000_000)
       await refresh()
     }
@@ -186,6 +187,7 @@ public final class MacSessionTabs {
     controllers[name] = controller
     Task {
       await controller.connect()
+      // shortcut: a fixed wait for the host to list the new session; see #394.
       try? await Task.sleep(nanoseconds: 1_500_000_000)
       await refresh()
     }

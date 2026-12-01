@@ -61,7 +61,6 @@ mod tests {
         assert!(removed("APPIMAGE"));
     }
 
-    // Unix paths.
     #[cfg(unix)]
     #[test]
     fn the_appimage_folders_leave_the_path() {

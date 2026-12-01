@@ -318,8 +318,8 @@ public final class SSHTerminalController {
       if ghControl !== control { ghControl.reset() }
     }
     await chooseSessionToAttach()
-    // libssh2 auth/transport fails transiently with several connections opening at once.
-    // A host-key mismatch is never retried — that must fail loudly.
+    // Only a dropped connect is retried: each rejected credential counts against the host's ban
+    // limit, and a host-key mismatch must fail loudly.
     for attempt in 0..<3 {
       guard !left else { return }
       do {
@@ -362,7 +362,7 @@ public final class SSHTerminalController {
           status = .failed(Self.describe(error))
           return
         }
-        if attempt == 2 { status = .failed(Self.describe(error)); return }
+        if attempt == 2 || !error.isTransient { status = .failed(Self.describe(error)); return }
       } catch {
         if attempt == 2 { status = .failed(Self.describe(error)); return }
       }
@@ -409,26 +409,31 @@ public final class SSHTerminalController {
     listed.contains { $0.name == attach } ? attach : nil
   }
 
-  /// Best-effort, once per connection. Delayed so its extra SSH connection doesn't race the
-  /// terminal handshake.
+  /// Once per screen; a registration that fails is tried again on the next connect.
+  /// shortcut: a non-zero exit on the host is not seen as a failure (#395).
   private func schedulePushRegister() {
     guard !didRegisterPush, let id = pushIdentity else { return }
     didRegisterPush = true
     let command = PushRegistrar.registerCommand(notify: Self.notify, identity: id)
     Task {
-      try? await Task.sleep(nanoseconds: 2_000_000_000)
-      _ = try? await control.exec(command)
+      if (try? await control.exec(command)) == nil { didRegisterPush = false }
     }
   }
 
-  /// Retries when empty: a just-attached session can miss the first `zmx ls`
-  /// (separate connection) before the daemon registers it.
+  /// How long after an attach a listing may still miss the session.
+  static let attachListingGrace: Duration = .seconds(2)
+
+  /// Retries while a session attached moments ago is missing: it can miss the first `zmx ls`
+  /// (separate connection) before the daemon registers it. One that ended stays missing, so
+  /// later refreshes don't wait for it.
   public func refreshSessions() async {
+    let justAttached = lastAttachWrite.map { .now - $0 < Self.attachListingGrace } ?? false
     var listed = false
     for attempt in 0..<3 {
       if let output = try? await control.exec("\(Self.zmx) ls") {
         let parsed = ZmxSession.parse(output)
-        if !parsed.isEmpty || attempt == 2 {
+        let attachedMissing = hasSession && justAttached && !parsed.contains { $0.name == attach }
+        if !attachedMissing || attempt == 2 {
           sessions = parsed
           mayCreate.subtract(parsed.map(\.name))
           listed = true

@@ -132,7 +132,6 @@ final class ChatImageStore: ChatImageSink, @unchecked Sendable {
     evict(keeping: target)
   }
 
-  /// Stores an attachment the user is sending.
   func put(_ attachment: ChatImageAttachment) -> ChatImageRef? {
     guard let prepared = ChatImageIntake.prepare(base64: attachment.data, mimeType: attachment.mimeType) else {
       return nil

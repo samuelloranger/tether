@@ -544,7 +544,7 @@ export global ChatStyle {
     public pure function phase-ink(p: int) -> color {
         return p == 2 ? Tokens.success : p == 3 ? Tokens.danger : p == 4 ? Tokens.text-faint : Tokens.warning;
     }
-    // Chats use the session heat words: working is amber, needs you is coral, the rest is quiet.
+    // Chats use the session heat words: working (0) and needs you (1); the rest is quiet.
     public pure function tab-heat(s: int) -> int {
         return s == 0 ? 0 : s == 1 ? 1 : -1;
     }
@@ -2927,7 +2927,7 @@ component NcMenu inherits Rectangle {
     }
 }
 
-// The New chat agent picker. Six agents no longer fit one row, so the trigger shows the picked
+// The New chat agent picker. The agents no longer fit one row, so the trigger shows the picked
 // agent over a popup list that dims the ones this host cannot run.
 component NcAgentSelect inherits Rectangle {
     in property <int> current-agent;

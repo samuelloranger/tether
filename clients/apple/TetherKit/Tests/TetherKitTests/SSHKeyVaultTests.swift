@@ -15,7 +15,6 @@ final class SSHKeyVaultTests: XCTestCase {
     XCTAssertEqual(record.algorithm, "ssh-ed25519")
     XCTAssertEqual(record.origin, .generated)
     XCTAssertTrue(record.publicKey.hasPrefix("ssh-ed25519 "))
-    // Fingerprint is self-consistent with the stored public key.
     XCTAssertEqual(record.fingerprint, SSHKeyEncoding.fingerprint(openSSHPublicKey: record.publicKey))
     // Private half lives only in the secret store, never in the record/metadata.
     XCTAssertNotNil(sec.secret(forKey: record.id))

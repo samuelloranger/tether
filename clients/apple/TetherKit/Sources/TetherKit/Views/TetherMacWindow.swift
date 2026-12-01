@@ -25,6 +25,7 @@ public enum TetherMacWindow {
   @MainActor private static func sizeOnFirstLaunch(_ scene: UIWindowScene) {
     guard !UserDefaults.standard.bool(forKey: sizedKey) else { return }
     // Asked for while the scene is still connecting, the update is silently dropped.
+    // shortcut: a 0.3 s timer, not the scene's activation; see #396.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak scene] in
       guard let scene, !UserDefaults.standard.bool(forKey: sizedKey) else { return }
       let current = scene.effectiveGeometry.systemFrame

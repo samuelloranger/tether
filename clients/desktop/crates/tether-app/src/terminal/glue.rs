@@ -85,7 +85,7 @@ pub(crate) fn platform() -> Arc<dyn Platform> {
         .unwrap_or_else(|| Arc::new(crate::platform::NullPlatform))
 }
 
-/// The body of M5's `open_machine::on_open_machine`.
+/// The body of `open_machine::on_open_machine`.
 pub fn open_machine(app: &Rc<App>, machine: Machine) {
     let (
         style,
@@ -615,7 +615,6 @@ pub fn apply_on_ui(w: &AppWindow, fx: UiEffect) {
         }
         UiEffect::Pointer(shape) => vm.set_hand_cursor(shape == PointerShape::Hand),
         UiEffect::Tooltip(tip) => vm.set_tooltip(tip.unwrap_or_default().into()),
-        UiEffect::Menu(MenuRequest::Tab { name }) => vm.set_menu_tab(name.into()),
         UiEffect::Menu(MenuRequest::Link {
             url,
             copy_selection,
@@ -630,8 +629,7 @@ pub fn apply_on_ui(w: &AppWindow, fx: UiEffect) {
         | UiEffect::Toast { .. }
         | UiEffect::OpenUrl(_)
         | UiEffect::SetClipboard(_)
-        | UiEffect::BringToFront
-        | UiEffect::PickFiles => {}
+        | UiEffect::BringToFront => {}
         UiEffect::FocusSearch => vm.set_search_focus_seq(vm.get_search_focus_seq() + 1),
         UiEffect::Git(view) => crate::terminal::gitview::apply(w, *view),
         UiEffect::Chat(screen) => crate::terminal::chatview::apply(w, *screen),
@@ -704,7 +702,7 @@ pub fn apply_on_ui(w: &AppWindow, fx: UiEffect) {
     }
 }
 
-/// M6's line in `App::on_prefs_changed`: settings and font shortcuts restyle the open terminal.
+/// Called from `App::on_prefs_changed`: settings and font shortcuts restyle the open terminal.
 pub fn prefs_changed(prefs: &tether_core::prefs::TerminalPrefs) {
     let style = TermStyle::from_prefs(prefs);
     if let Some(app) = app() {

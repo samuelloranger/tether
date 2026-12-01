@@ -1,6 +1,6 @@
 name: Deploy Relay
 
-# The push relay is separate infrastructure from the Tether server: it is the
+# The push relay is separate infrastructure from the host tool: it is the
 # only internet-facing piece, it holds the APNs key, and it must never ship
 # inside the `tether` binary. It runs as a Cloudflare Worker and deploys on its
 # own; the release workflow does not touch it.

@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
         echo "Error: Multiple versions specified." >&2
         exit 1
       fi
-      TARGET_VERSION="${1#v}" # Strip leading v if any
+      TARGET_VERSION="${1#v}"
       shift
       ;;
   esac
@@ -72,7 +72,7 @@ else
   fi
 fi
 
-# Backstop: must outlast a cold CI run, whose iOS job builds tether-ffi for three targets first.
+# Backstop: must outlast a cold CI run, every job building from empty caches.
 CI_WAIT_SECONDS=${CI_WAIT_SECONDS:-3600}
 CI_POLL_SECONDS=${CI_POLL_SECONDS:-20}
 # CI only runs on pushes to main and PRs; other branches never get a run, so fail fast.

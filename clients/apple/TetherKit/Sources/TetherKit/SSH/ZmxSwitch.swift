@@ -21,6 +21,8 @@ enum ZmxSwitch {
 
   /// zmx drops whatever shares a read with the detach key. Measured: in the same write the
   /// attach is always lost, a few ms later it always lands; this is margin over that.
+  /// shortcut: a fixed delay, not a sign that the detach landed; a slow host can still lose
+  /// the command. Replace with a signal from the PTY or the control connection (#393).
   static let settleNanoseconds: UInt64 = 250_000_000
 
   /// A CLI agent renders inline, not on the alt-screen, so a typed `zmx attach` lands in its

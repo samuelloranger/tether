@@ -435,14 +435,14 @@ mod managed {
             });
         }
 
-        /// Starts the updater, which waits for this process to exit before swapping the files
-        /// and relaunching. The caller then closes the window the normal way, so placement is
-        /// saved and sessions detach.
         /// Drops a download waiting for Restart, before the UI offers anything else.
         pub fn forget(&self) {
             *self.ready.lock().unwrap() = None;
         }
 
+        /// Starts the updater, which waits for this process to exit before swapping the files
+        /// and relaunching. The caller then closes the window the normal way, so placement is
+        /// saved and sessions detach.
         /// Refuses a download that came from another channel than `channel`, the current
         /// setting: a check for the new one may still be on its way.
         pub fn apply_on_exit(&self, channel: UpdateChannel) -> bool {

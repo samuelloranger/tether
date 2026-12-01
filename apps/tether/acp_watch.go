@@ -573,12 +573,22 @@ func (s *acpDaemonState) attached() bool {
 	return len(s.live) > 0
 }
 
-// acpHandshakeGrace is how long a push waits when a client has connected but not yet sent its
-// first line: that client is about to be the attached one and must not be pushed over.
+// acpHandshakeGrace is the longest a push waits for a client that has connected but not yet
+// registered: that client is about to be the attached one and must not be pushed over. The
+// first line is a local socket write, so a handshake normally ends long before this.
 const acpHandshakeGrace = 400 * time.Millisecond
 
+// handshakeDoneLocked ends one handshake and wakes the pushes waiting on it. s.mu must be held.
+func (s *acpDaemonState) handshakeDoneLocked() {
+	s.handshaking--
+	if s.handshook != nil {
+		close(s.handshook)
+		s.handshook = nil
+	}
+}
+
 // whenDetached runs push, after claim succeeds, only if no client is attached. A client that is
-// mid-handshake when the event arrives is given acpHandshakeGrace to finish before deciding.
+// mid-handshake when the event arrives is waited for, up to acpHandshakeGrace, before deciding.
 func (s *acpDaemonState) whenDetached(claim func() bool, push func()) {
 	s.mu.Lock()
 	attached, dialing := len(s.live) > 0, s.handshaking > 0
@@ -593,7 +603,25 @@ func (s *acpDaemonState) whenDetached(claim func() bool, push func()) {
 		s.pushes.Add(1)
 		go func() {
 			defer s.pushes.Done()
-			time.Sleep(acpHandshakeGrace)
+			ceiling := time.After(acpHandshakeGrace)
+		wait:
+			for {
+				s.mu.Lock()
+				if s.handshaking == 0 {
+					s.mu.Unlock()
+					break
+				}
+				if s.handshook == nil {
+					s.handshook = make(chan struct{})
+				}
+				ended := s.handshook
+				s.mu.Unlock()
+				select {
+				case <-ended:
+				case <-ceiling:
+					break wait
+				}
+			}
 			if !s.attached() && claim() {
 				push()
 			}

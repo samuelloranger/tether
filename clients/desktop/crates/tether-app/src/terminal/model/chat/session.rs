@@ -937,7 +937,8 @@ impl Session {
         self.touched();
     }
 
-    /// What the chips show: the messages the agent queued itself, then the ones held here.
+    /// The messages held here until they can go into the running turn; `rows::queued` shows
+    /// the agent's own queue before them.
     pub fn held(&self) -> &[Failed] {
         &self.held
     }
@@ -1309,8 +1310,8 @@ impl Session {
         self.touched();
     }
 
-    /// The chat left the front (or the terminal connection dropped): the socket goes, and coming
-    /// back is a clean resume.
+    /// Drops the socket, so coming back is a clean resume: a chat out of the live cap, a lost
+    /// terminal connection, and `resume` / `leave` before they redial or close.
     pub fn background(&mut self, ctx: &mut Ctx<'_>) {
         if self.left {
             return;
