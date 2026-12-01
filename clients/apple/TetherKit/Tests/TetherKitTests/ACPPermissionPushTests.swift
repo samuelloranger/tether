@@ -214,7 +214,7 @@ final class ACPPermissionPushTests: XCTestCase {
     let identity = PushRegistrar.PushIdentity(token: "ab12", secretKey: "k", label: "p")
     XCTAssertEqual(
       PushRegistrar.checkedRegisterCommand(notify: "tn", identity: identity),
-      "tn register 'ab12' 'k' 'p' >/dev/null 2>&1 && echo tether-registered")
+      "sh -c " + shellQuote("tn register 'ab12' 'k' 'p' >/dev/null 2>&1 && echo tether-registered"))
   }
 
   func test_registration_counts_only_with_the_marker() {

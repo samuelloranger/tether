@@ -46,9 +46,11 @@ public final class PushRegistrar {
   nonisolated static let registeredMarker = "tether-registered"
 
   /// `registerCommand` that echoes `registeredMarker` only on success. The tool's own output is
-  /// dropped so a banner or a usage line can never look like the marker.
+  /// dropped so a banner or a usage line can never look like the marker. Run through `sh -c`: the
+  /// login shell may not parse `&&` or `2>&1` (fish before 3.0, tcsh).
   nonisolated static func checkedRegisterCommand(notify: String, identity: PushIdentity) -> String {
-    registerCommand(notify: notify, identity: identity) + " >/dev/null 2>&1 && echo \(registeredMarker)"
+    let script = registerCommand(notify: notify, identity: identity) + " >/dev/null 2>&1 && echo \(registeredMarker)"
+    return "sh -c \(shellQuote(script))"
   }
 
   nonisolated static func registrationSucceeded(output: String) -> Bool {
