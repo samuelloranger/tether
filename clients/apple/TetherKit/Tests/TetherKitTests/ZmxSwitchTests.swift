@@ -80,6 +80,18 @@ final class OutputScanTests: XCTestCase {
     XCTAssertEqual(scan.count, 2)
   }
 
+  func test_only_a_possible_start_of_the_pattern_is_carried_to_the_next_read() {
+    var scan = OutputScan(pattern: Array("\u{1B}c".utf8))
+    scan.feed(Data("x\u{1B}".utf8))
+    scan.cut()
+    scan.feed(Data("c".utf8))
+    XCTAssertEqual(scan.count, 0, "a cut partial match is not completed by the next read")
+    scan.feed(Data("plain output, no escape".utf8))
+    scan.feed(Data("\u{1B}".utf8))
+    scan.feed(Data("c".utf8))
+    XCTAssertEqual(scan.count, 1)
+  }
+
   func test_a_match_in_the_kept_tail_is_not_counted_twice() {
     var scan = OutputScan(pattern: Array("\u{1B}c".utf8))
     scan.feed(Data("a\u{1B}c".utf8))

@@ -344,6 +344,48 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
     await controller.leave()
   }
 
+  /// The attach line waits for the detach to show, however late it comes inside the ceiling.
+  func test_a_switch_holds_the_attach_until_the_detach_shows() async throws {
+    let stream = ScriptedByteStream()
+    let ops = FakeOps()
+    ops.execResult = { _ in "" }
+    let controller = makeController(DialScript([stream]), ops)
+    await controller.connect()
+    stream.push(Data("\u{1B}[2J\u{1B}[H".utf8))
+    let host = Task {
+      _ = await eventually { stream.writtenText.contains("\u{1C}") }
+      try? await Task.sleep(for: .milliseconds(120))
+      stream.push(Data("\u{1B}c$ ".utf8))
+    }
+    await controller.switchSession(to: "b")
+    await host.value
+
+    let writes = stream.timedWrites
+    let detach = try XCTUnwrap(writes.firstIndex { $0.text == "\u{1C}" })
+    let attach = try XCTUnwrap(writes.firstIndex { $0.text.contains("attach 'b'") })
+    XCTAssertGreaterThanOrEqual(writes[attach].at - writes[detach].at, .milliseconds(110))
+    await controller.leave()
+  }
+
+  /// A reset the host printed before the detach key was typed is not the detach.
+  func test_an_earlier_reset_does_not_release_the_attach() async throws {
+    let stream = ScriptedByteStream()
+    let ops = FakeOps()
+    ops.execResult = { _ in "" }
+    let controller = makeController(DialScript([stream]), ops)
+    await controller.connect()
+    stream.push(Data("\u{1B}[2J\u{1B}[H\u{1B}c".utf8))
+    try? await Task.sleep(for: .milliseconds(100))
+    await controller.switchSession(to: "b")
+
+    let writes = stream.timedWrites
+    let detach = try XCTUnwrap(writes.firstIndex { $0.text == "\u{1C}" })
+    let attach = try XCTUnwrap(writes.firstIndex { $0.text.contains("attach 'b'") })
+    XCTAssertGreaterThanOrEqual(
+      writes[attach].at - writes[detach].at, .nanoseconds(Int64(ZmxSwitch.settleNanoseconds)) - .milliseconds(20))
+    await controller.leave()
+  }
+
   /// The next detach key goes out once the previous attach has cleared the screen, not after
   /// the full ceiling.
   func test_a_switch_right_after_another_goes_once_the_previous_attach_is_up() async throws {

@@ -199,6 +199,8 @@ actor TerminalPipeline {
   /// The stream ended by itself: nothing new will arrive, so the image watch stops too.
   private func connectionLost() {
     sshTransport = nil
+    detachScan.cut()
+    attachScan.cut()
     imagesWatchable = false
     watchImages(nil)
   }
@@ -207,6 +209,8 @@ actor TerminalPipeline {
   /// the same session reuses its scrollback.
   func disconnect() {
     endSwitchHold(publish: false)
+    detachScan.cut()
+    attachScan.cut()
     imagesWatchable = false
     watchImages(nil)
     sshReadTask?.cancel()
@@ -676,12 +680,23 @@ struct OutputScan {
   init(pattern: [UInt8]) { self.pattern = pattern }
 
   mutating func feed(_ bytes: Data) {
+    // Most output holds no escape at all: it is skipped without a copy.
+    if tail.isEmpty, !bytes.contains(pattern[0]) { return }
     let scanned = tail + bytes
     var from = scanned.startIndex
     while let hit = scanned[from...].firstRange(of: pattern) {
       count += 1
       from = hit.upperBound
     }
-    tail = Array(scanned.suffix(pattern.count - 1))
+    let rest = scanned[from...]
+    tail = []
+    for length in stride(from: min(pattern.count - 1, rest.count), through: 1, by: -1)
+    where rest.suffix(length).elementsEqual(pattern.prefix(length)) {
+      tail = Array(rest.suffix(length))
+      break
+    }
   }
+
+  /// Drops a partial match: a new connection's first bytes must not complete the old one's.
+  mutating func cut() { tail = [] }
 }
