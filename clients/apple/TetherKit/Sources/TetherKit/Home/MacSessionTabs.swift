@@ -99,6 +99,7 @@ public final class MacSessionTabs {
     }
     controllers[boot.attach] = boot
     teardown(state.open(boot.attach))
+    state.attachSent(boot.attach)
   }
 
   private func restartBare() async {
@@ -120,20 +121,47 @@ public final class MacSessionTabs {
     }
   }
 
-  private func ensureController(for name: String, creating: Bool = false) {
-    guard controllers[name] == nil else { return }
+  /// The controller now bringing `name` up; nil when one already holds it.
+  @discardableResult
+  private func ensureController(for name: String, creating: Bool = false) -> SSHTerminalController? {
+    guard controllers[name] == nil else { return nil }
     if let boot = bare, !boot.hasSession || boot.status == .connecting {
       bare = nil
       controllers[name] = boot
       if creating { boot.allowCreating(name) }
       Task { await boot.switchSession(to: name) }
-      return
+      return boot
     }
     let controller = make(name, true, nil)
     if creating { controller.allowCreating(name) }
     track(controller)
     controllers[name] = controller
     Task { await controller.connect() }
+    return controller
+  }
+
+  /// Lists the host once the new tab's attach is out, then lets listings judge the tab. Waits on
+  /// the controller's state, not on the call that asked: a boot connection still dialing types
+  /// the attach only when its dial lands.
+  private func confirmOpened(_ name: String, by controller: SSHTerminalController?) {
+    guard let controller else { return state.attachSent(name) }
+    Task {
+      while controllers[name] === controller, !Self.attachTyped(name, by: controller) {
+        await withCheckedContinuation { changed in
+          withObservationTracking {
+            _ = (controller.status, controller.attach, controller.hasSession)
+          } onChange: { changed.resume() }
+        }
+      }
+      guard controllers[name] === controller else { return }
+      state.attachSent(name)
+      await refresh()
+    }
+  }
+
+  private static func attachTyped(_ name: String, by controller: SSHTerminalController) -> Bool {
+    if case .failed = controller.status { return true }
+    return controller.status == .connected && controller.attach == name && controller.hasSession
   }
 
   func select(_ name: String) {
@@ -167,12 +195,7 @@ public final class MacSessionTabs {
       return
     }
     teardown(state.open(name))
-    ensureController(for: name, creating: true)
-    Task {
-      // shortcut: a fixed wait for the host to list the new session; see #394.
-      try? await Task.sleep(nanoseconds: 1_500_000_000)
-      await refresh()
-    }
+    confirmOpened(name, by: ensureController(for: name, creating: true))
   }
 
   /// A new tab whose session runs `command` (already shell-quoted) in place of a login shell.
@@ -185,12 +208,8 @@ public final class MacSessionTabs {
     controller.allowCreating(name)
     track(controller)
     controllers[name] = controller
-    Task {
-      await controller.connect()
-      // shortcut: a fixed wait for the host to list the new session; see #394.
-      try? await Task.sleep(nanoseconds: 1_500_000_000)
-      await refresh()
-    }
+    Task { await controller.connect() }
+    confirmOpened(name, by: controller)
   }
 
   /// Never recreates: killing the last session leaves the empty state.

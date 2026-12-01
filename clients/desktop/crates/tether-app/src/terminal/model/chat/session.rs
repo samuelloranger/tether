@@ -43,7 +43,6 @@ pub struct Ctx<'a> {
 const SNAPSHOT_EVERY: Duration = Duration::from_secs(3);
 const RESUME_FAILED: &str =
     "Couldn't resume this chat. Update tether on the host, or start a new chat.";
-const LEARN_RETRY: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OptionChange {
@@ -148,8 +147,9 @@ pub struct Session {
     skip_snapshot: bool,
     spawned: bool,
     identity: Option<i64>,
-    learn_tries: u8,
-    learn_at: Option<Duration>,
+    /// A spawning dial's first listing can miss the chat; the holder writes its meta before the attach
+    /// streams a byte, so the first output is the cue to read the listing again.
+    learn_on_output: bool,
     answers: Option<Option<HashMap<AcpId, String>>>,
     early: Vec<Vec<u8>>,
     handshake: Handshake,
@@ -253,8 +253,7 @@ impl Session {
             skip_snapshot: false,
             spawned: false,
             identity: None,
-            learn_tries: 0,
-            learn_at: None,
+            learn_on_output: false,
             answers: None,
             early: Vec::new(),
             handshake: Handshake::Idle,
@@ -535,14 +534,12 @@ impl Session {
                 }
                 self.dial(resume, false, ctx);
             }
-            InspectWhy::Learn => match summary {
-                Some(s) => self.identity = Some(Resume::identity_of(&s)),
-                None if self.learn_tries > 0 => {
-                    self.learn_tries -= 1;
-                    self.learn_at = Some(ctx.now + LEARN_RETRY);
+            InspectWhy::Learn => {
+                if let Some(s) = summary {
+                    self.identity = Some(Resume::identity_of(&s));
+                    self.learn_on_output = false;
                 }
-                None => {}
-            },
+            }
             InspectWhy::Loss => {
                 let Some(client) = &self.client else {
                     return;
@@ -650,7 +647,7 @@ impl Session {
         }
         self.client = Some(client);
         if self.attempt.is_none() && ctx.files.is_some() {
-            self.learn_tries = if self.spawned { 3 } else { 0 };
+            self.learn_on_output = self.spawned;
             self.inspect(InspectWhy::Learn, ctx);
         }
         self.link.dial_succeeded(ctx.now);
@@ -705,8 +702,12 @@ impl Session {
             return;
         };
         let completions = client.feed(bytes);
+        let heard = client.received_bytes() > 0;
         for c in completions {
             self.on_completion(c, ctx);
+        }
+        if heard && std::mem::take(&mut self.learn_on_output) && self.identity.is_none() {
+            self.inspect(InspectWhy::Learn, ctx);
         }
         self.persist_journal(ctx);
         self.link.activity(ctx.now);
@@ -1075,12 +1076,6 @@ impl Session {
         }
         if changed {
             self.drive_held(ctx);
-        }
-        if let Some(at) = self.learn_at
-            && ctx.now >= at
-        {
-            self.learn_at = None;
-            self.inspect(InspectWhy::Learn, ctx);
         }
         self.poll_workflows(ctx);
         if self.client.is_some()
