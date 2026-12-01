@@ -21,20 +21,14 @@ public enum TetherMacWindow {
     #endif
   }
 
-  /// A geometry request made while the scene is still connecting is silently dropped, so
-  /// the request waits for the scene to be active. The flag is set with the request and
-  /// cleared again if the system reports it failed, so a dropped request is retried.
-  static func needsDefaultSize(sized: Bool, requestPending: Bool) -> Bool {
-    !sized && !requestPending
-  }
-
   #if targetEnvironment(macCatalyst)
   @MainActor private static var pendingScenes = Set<ObjectIdentifier>()
 
+  /// A geometry request made while the scene is still connecting is silently dropped, so it
+  /// waits for the scene to be active.
   @MainActor private static func sizeOnFirstLaunch(_ scene: UIWindowScene) {
     let id = ObjectIdentifier(scene)
-    guard needsDefaultSize(sized: UserDefaults.standard.bool(forKey: sizedKey), requestPending: pendingScenes.contains(id))
-    else { return }
+    guard !UserDefaults.standard.bool(forKey: sizedKey), !pendingScenes.contains(id) else { return }
     if scene.activationState == .foregroundActive {
       requestDefaultSize(scene)
       return

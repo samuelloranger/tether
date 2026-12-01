@@ -59,11 +59,3 @@ final class MacChromeTests: XCTestCase {
     XCTAssertEqual(BellMode.choices(isMac: false, including: .off), BellMode.allCases)
   }
 }
-
-final class MacWindowSizingTests: XCTestCase {
-  func testRequestsOnlyOnceUnsizedAndNotAlreadyWaiting() {
-    XCTAssertTrue(TetherMacWindow.needsDefaultSize(sized: false, requestPending: false))
-    XCTAssertFalse(TetherMacWindow.needsDefaultSize(sized: true, requestPending: false))
-    XCTAssertFalse(TetherMacWindow.needsDefaultSize(sized: false, requestPending: true))
-  }
-}
