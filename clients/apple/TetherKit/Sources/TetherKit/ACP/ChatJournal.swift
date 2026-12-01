@@ -215,6 +215,8 @@ final class UserDefaultsChatJournalStore: ChatJournalStore, @unchecked Sendable 
   }
 }
 
+enum ChatReplayProgress: Equatable, Sendable { case unannounced, announced, reached }
+
 /// Incremental form of the live path and the replay path at once: agent lines and journal entries
 /// are merged by offset, so replaying the whole log gives the transcript the live session had.
 struct ChatTranscriptBuilder {
@@ -224,6 +226,7 @@ struct ChatTranscriptBuilder {
   /// Raw bytes taken from the stream, partial line included: the offset to reattach from.
   private(set) var receivedBytes = 0
   private var splitter = ACPLineSplitter()
+  private var replayEnd = ACPReplayEndScan()
   private var pending: [ChatJournal.Entry]
   private let images: (any ChatImageSink)?
   private let clientId: String?
@@ -259,7 +262,8 @@ struct ChatTranscriptBuilder {
 
   /// Returns the decoded messages so a live client can route responses to waiting requests.
   @discardableResult
-  mutating func feed(_ data: Data) throws -> [ACPInbound] {
+  mutating func feed(_ chunk: Data) throws -> [ACPInbound] {
+    let data = replayEnd.strip(chunk)
     receivedBytes += data.count
     var messages: [ACPInbound] = []
     for line in try splitter.feed(data) {
@@ -277,6 +281,13 @@ struct ChatTranscriptBuilder {
       drain(upTo: line.end)
     }
     return messages
+  }
+
+  /// Where the holder's replay stands: the holder names the log size it runs up to (an older one
+  /// never does), and the replay is reached once the log bytes taken so far get there.
+  var replayProgress: ChatReplayProgress {
+    guard let end = replayEnd.end else { return .unannounced }
+    return receivedBytes >= end ? .reached : .announced
   }
 
   /// A live local event; the caller journals it at `consumedOffset`.

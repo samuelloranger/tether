@@ -5,11 +5,11 @@ final class ChatHostLogicTests: XCTestCase {
   func test_attach_command_spawns_only_for_a_new_chat() {
     XCTAssertEqual(
       ACPHostCommand.attach(name: "chat-ab12", cwd: "/home/sam/my app", spawn: true),
-      "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 "
+      "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 "
         + "--spawn 'npx -y @agentclientprotocol/claude-agent-acp@0.95.0' --cwd '/home/sam/my app'")
     XCTAssertEqual(
       ACPHostCommand.attach(name: "chat-ab12", cwd: "/x", spawn: false),
-      "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0")
+      "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0")
   }
 
   func test_the_spawn_command_is_pinned_to_an_explicit_adapter_version() {
@@ -78,7 +78,7 @@ final class ChatHostLogicTests: XCTestCase {
   func test_a_shared_holder_names_the_client_and_a_protocol_two_host_starts_one() {
     XCTAssertEqual(
       ACPHostCommand.attach(name: "chat-ab12", cwd: "/x", spawn: false, client: "k3x9"),
-      "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'")
+      "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'")
     XCTAssertTrue(
       ACPHostCheck.multiClient(
         in: "tether=found\nversion={\"name\":\"tether\",\"version\":\"v6.2.0\",\"protocol\":2}\nnode=ok\n"))
@@ -106,6 +106,20 @@ final class ChatHostLogicTests: XCTestCase {
     link.connectionLost()
     XCTAssertFalse(link.allowsInteraction)
     XCTAssertFalse(link.settleIfQuiet(at: start.addingTimeInterval(9)))
+  }
+
+  func test_an_announced_replay_end_replaces_the_quiet_window() {
+    var link = ChatLinkTracker()
+    let start = Date(timeIntervalSince1970: 1000)
+    link.dialSucceeded(at: start)
+    XCTAssertFalse(link.replayReached(), "no end announced yet")
+    link.replayEndAnnounced()
+    XCTAssertFalse(link.settleIfQuiet(at: start.addingTimeInterval(30)), "a stall is not an end")
+    XCTAssertTrue(link.replayReached())
+    XCTAssertEqual(link.phase, .live)
+    XCTAssertFalse(link.replayReached(), "only the first call moves it")
+    link.dialSucceeded(at: start.addingTimeInterval(40))
+    XCTAssertTrue(link.settleIfQuiet(at: start.addingTimeInterval(41)), "a new dial forgets the announcement")
   }
 
   func test_reconnect_only_when_lost_and_not_already_dialing() {

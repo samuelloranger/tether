@@ -80,6 +80,25 @@ final class ChatSessionModelTests: XCTestCase {
     model.leave()
   }
 
+  func test_a_stalled_replay_stays_held_until_the_hosts_announced_end_arrives() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer)
+    let connecting = Task { await model.connect() }
+    let log = ACPFixture.log()
+    stream.push(Data("{\"_tether\":{\"replayEnd\":\(log.count)}}\n".utf8))
+    stream.push(log.prefix(log.count / 2))
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp, "a quiet link is not a finished replay")
+    XCTAssertFalse(model.canSend)
+    stream.push(log.dropFirst(log.count / 2))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    XCTAssertEqual(model.state.title, "Hello.txt to out.txt")
+    model.leave()
+  }
+
   func test_queued_messages_wait_for_the_running_turn_and_removed_messages_never_send() async throws {
     let stream = ScriptedByteStream()
     let model = model(Dialer([stream]))

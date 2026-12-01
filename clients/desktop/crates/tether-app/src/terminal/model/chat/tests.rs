@@ -415,6 +415,44 @@ fn nothing_is_sent_until_the_replay_settles() {
 }
 
 #[test]
+fn a_stalled_replay_stays_held_until_the_hosts_announced_end_arrives() {
+    let mut h = Harness::new();
+    let name = h.new_chat();
+    let (_, generation, _) = h.open_stream();
+    let first = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#;
+    let second = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#;
+    let end = first.len() + second.len() + 2;
+    h.feed(
+        &name,
+        generation,
+        &format!(r#"{{"_tether":{{"replayEnd":{end}}}}}"#),
+    );
+    h.feed(&name, generation, first);
+    h.writes();
+    h.msg(ChatMsg::DraftEdited {
+        text: "hi".into(),
+        cursor_byte: 2,
+    });
+    h.msg(ChatMsg::Send);
+    h.settle();
+    h.settle();
+    h.msg(ChatMsg::Send);
+    assert!(
+        h.writes().is_empty(),
+        "a quiet link is not a finished replay"
+    );
+    h.feed(&name, generation, second);
+    h.msg(ChatMsg::Send);
+    let writes = h.writes();
+    assert!(
+        writes
+            .iter()
+            .any(|w| w.contains("\"method\":\"session/prompt\"")),
+        "{writes:?}"
+    );
+}
+
+#[test]
 fn a_sent_message_and_the_agents_reply_show_in_the_transcript() {
     let mut h = Harness::new();
     let (name, generation) = h.live_chat();

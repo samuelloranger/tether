@@ -233,6 +233,16 @@ impl ChatClient {
         self.builder.consumed_offset()
     }
 
+    /// See `TranscriptBuilder::replay_end_announced`.
+    pub fn replay_end_announced(&self) -> bool {
+        self.builder.replay_end_announced()
+    }
+
+    /// See `TranscriptBuilder::replay_reached`.
+    pub fn replay_reached(&self) -> bool {
+        self.builder.replay_reached()
+    }
+
     /// True when the agent's output could not be decoded; a resumed client then replays from zero.
     pub fn failed_decoding(&self) -> bool {
         self.failed

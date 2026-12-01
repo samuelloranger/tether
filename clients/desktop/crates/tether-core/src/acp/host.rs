@@ -24,6 +24,9 @@ macro_rules! tether_acp {
 /// read the login profile that usually puts it there.
 pub const TETHER: &str = tether_acp!();
 
+/// Asks an attach for the header that says where the replay ends; an older `tether` ignores it.
+const REPLAY_END_ENV: &str = "TETHER_ACP_REPLAY_END=1";
+
 /// Pinned: the transcript reducer is written against this adapter's output, so a host never
 /// picks up a newer one on its own.
 pub const ADAPTER_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
@@ -45,7 +48,10 @@ pub fn attach_command(
     client: Option<&str>,
     revive: bool,
 ) -> String {
-    let mut command = format!("{TETHER} attach {} --from {from}", shell_quote(name));
+    let mut command = format!(
+        "{REPLAY_END_ENV} {TETHER} attach {} --from {from}",
+        shell_quote(name)
+    );
     if let Some(client) = client {
         command += &format!(" --client {}", shell_quote(client));
     }
@@ -1002,16 +1008,16 @@ mod tests {
                 None,
                 false
             ),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --spawn 'npx -y @agentclientprotocol/claude-agent-acp@0.95.0' --cwd '/home/sam/my app'"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --spawn 'npx -y @agentclientprotocol/claude-agent-acp@0.95.0' --cwd '/home/sam/my app'"
         );
         assert_eq!(
             attach_command("chat-ab12", "/x", None, false, 0, None, false),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0"
         );
         assert!(attach_command("c", "/x", None, false, 4096, None, false).ends_with("--from 4096"));
         assert_eq!(
             attach_command("chat-ab12", "/x", None, false, 0, Some("k3x9"), false),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'"
         );
     }
 

@@ -9,6 +9,8 @@ enum ACPHostCommand {
   static let spawnCommand = "npx -y \(adapterPackage)@\(adapterVersion)"
   /// Names this spawn command in the stored option defaults.
   static let agentKey = ChatAgents.claude.key
+  /// Asks an attach for the header that says where the replay ends; an older `tether` ignores it.
+  private static let replayEndEnv = "TETHER_ACP_REPLAY_END=1"
   private static let prefix = "PATH=\"$HOME/.local/bin:$PATH\" tether acp"
 
   /// `--spawn` only starts an agent when the host has none for the name; a resume leaves it off so
@@ -19,7 +21,7 @@ enum ACPHostCommand {
     name: String, cwd: String, spawn: Bool, from offset: Int = 0, client: String? = nil,
     spawnCommand: String = ACPHostCommand.spawnCommand, revive: Bool = false
   ) -> String {
-    var command = "\(prefix) attach \(shellQuote(name)) --from \(offset)"
+    var command = "\(replayEndEnv) \(prefix) attach \(shellQuote(name)) --from \(offset)"
     if let client { command += " --client \(shellQuote(client))" }
     if spawn { command += " --spawn \(shellQuote(spawnCommand)) --cwd \(shellQuote(cwd))" }
     if spawn, revive { command += " --revive" }
@@ -197,9 +199,11 @@ struct ChatRoute: Hashable, Identifiable {
   }
 }
 
-/// Tracks the replay window after a (re)connect. The holder replays its whole log.
-/// shortcut: the replay's end is guessed from `settleWindow` without new state, so a link that
-/// stalls mid-replay goes live early. Replace with an end marker from the holder (#392).
+/// Tracks the replay window after a (re)connect. The holder replays its log and says where the
+/// replay ends; the link is live once the received bytes reach that.
+/// shortcut: a holder that predates the replay-end header says nothing, so its replay is taken as
+/// over after `settleWindow` without new state, and a link that stalls longer goes live early.
+/// Drop the window when no supported host runs a `tether` older than the header.
 struct ChatLinkTracker: Equatable, Sendable {
   /// `ended` is the host's own word that the agent is gone for good; `lost` is only a dropped connection.
   enum Phase: Equatable, Sendable { case connecting, catchingUp, live, lost, ended }
@@ -208,6 +212,7 @@ struct ChatLinkTracker: Equatable, Sendable {
 
   private(set) var phase: Phase = .connecting
   private var lastActivity: Date?
+  private(set) var endAnnounced = false
 
   var allowsInteraction: Bool { phase == .live }
 
@@ -219,6 +224,18 @@ struct ChatLinkTracker: Equatable, Sendable {
   mutating func dialSucceeded(at now: Date) {
     phase = .catchingUp
     lastActivity = now
+    endAnnounced = false
+  }
+
+  /// The holder named where its replay ends: the quiet window no longer decides.
+  mutating func replayEndAnnounced() { endAnnounced = true }
+
+  /// The received bytes reached the announced end. True when this call moved the link to live.
+  @discardableResult
+  mutating func replayReached() -> Bool {
+    guard phase == .catchingUp, endAnnounced else { return false }
+    phase = .live
+    return true
   }
 
   mutating func activity(at now: Date) {
@@ -228,7 +245,7 @@ struct ChatLinkTracker: Equatable, Sendable {
   /// True when this call moved the link from catching up to live.
   @discardableResult
   mutating func settleIfQuiet(at now: Date) -> Bool {
-    guard phase == .catchingUp, let lastActivity, now.timeIntervalSince(lastActivity) >= Self.settleWindow else {
+    guard phase == .catchingUp, !endAnnounced, let lastActivity, now.timeIntervalSince(lastActivity) >= Self.settleWindow else {
       return false
     }
     phase = .live

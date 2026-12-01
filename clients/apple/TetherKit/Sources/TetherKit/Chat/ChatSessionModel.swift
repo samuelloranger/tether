@@ -354,7 +354,9 @@ final class ChatSessionModel {
     forwardTask = Task { [weak self] in
       for await next in updates {
         guard let self, !Task.isCancelled else { return }
+        let progress = await fresh.replayProgress
         self.receive(next, generation: mine)
+        self.replayProgressed(progress, generation: mine)
         try? await Task.sleep(for: Self.frameInterval)
       }
     }
@@ -793,18 +795,31 @@ final class ChatSessionModel {
 
   private func scheduleSettle() {
     settleTask?.cancel()
-    guard link.phase == .catchingUp else { return }
+    guard link.phase == .catchingUp, !link.endAnnounced else { return }
     settleTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(ChatLinkTracker.settleWindow))
       guard !Task.isCancelled, let self else { return }
       if self.link.settleIfQuiet(at: .now) {
-        self.holdingForReplay = false
-        self.flushHeld()
-        self.sendNextQueuedMessage()
+        self.goLive()
       } else {
         self.scheduleSettle()
       }
     }
+  }
+
+  /// The holder named where its replay ends: the quiet window stops deciding, and the link is
+  /// live once the received bytes get there.
+  private func replayProgressed(_ progress: ChatReplayProgress, generation mine: Int) {
+    guard mine == generation, progress != .unannounced, link.phase == .catchingUp else { return }
+    link.replayEndAnnounced()
+    settleTask?.cancel()
+    if progress == .reached, link.replayReached() { goLive() }
+  }
+
+  private func goLive() {
+    holdingForReplay = false
+    flushHeld()
+    sendNextQueuedMessage()
   }
 
   private func flushHeld() {

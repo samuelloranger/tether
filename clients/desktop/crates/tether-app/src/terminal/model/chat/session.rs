@@ -710,7 +710,25 @@ impl Session {
         }
         self.persist_journal(ctx);
         self.link.activity(ctx.now);
+        if self.link.phase() == LinkPhase::CatchingUp
+            && let Some(client) = self.client.as_ref()
+        {
+            if client.replay_end_announced() {
+                self.link.replay_end_announced();
+            }
+            if client.replay_reached() && self.link.replay_reached() {
+                self.go_live(ctx);
+                self.drive_held(ctx);
+            }
+        }
         self.touched();
+    }
+
+    /// The replay is over: the held transcript is shown and held work is released.
+    fn go_live(&mut self, ctx: &mut Ctx<'_>) {
+        self.holding = false;
+        self.persist_title(ctx);
+        self.publish_options(ctx);
     }
 
     pub fn on_closed(&mut self, generation: u64, ctx: &mut Ctx<'_>) {
@@ -1068,9 +1086,7 @@ impl Session {
     pub fn tick(&mut self, ctx: &mut Ctx<'_>) -> bool {
         let mut changed = false;
         if self.link.phase() == LinkPhase::CatchingUp && self.link.settle_if_quiet(ctx.now) {
-            self.holding = false;
-            self.persist_title(ctx);
-            self.publish_options(ctx);
+            self.go_live(ctx);
             changed = true;
         }
         if changed {
