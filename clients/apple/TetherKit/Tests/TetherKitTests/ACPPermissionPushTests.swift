@@ -209,4 +209,42 @@ final class ACPPermissionPushTests: XCTestCase {
       PushRegistrar.registerCommand(notify: "tn", identity: identity),
       "tn register 'ab12' 'k+/=' 'Sam'\"'\"'s iPhone; x'")
   }
+
+  func test_the_checked_register_command_echoes_the_marker_only_after_a_clean_exit() {
+    let identity = PushRegistrar.PushIdentity(token: "ab12", secretKey: "k", label: "p")
+    XCTAssertEqual(
+      PushRegistrar.checkedRegisterCommand(notify: "tn", identity: identity),
+      "tn register 'ab12' 'k' 'p' >/dev/null 2>&1 && echo tether-registered")
+  }
+
+  func test_registration_counts_only_with_the_marker() {
+    XCTAssertTrue(PushRegistrar.registrationSucceeded(output: "tether-registered\n"))
+    XCTAssertTrue(PushRegistrar.registrationSucceeded(output: "Welcome\r\ntether-registered\r\n"))
+    XCTAssertFalse(PushRegistrar.registrationSucceeded(output: ""))
+    XCTAssertFalse(PushRegistrar.registrationSucceeded(output: "sh: tether: command not found\n"))
+  }
+
+  func test_a_chat_only_registration_the_host_did_not_confirm_is_tried_again_on_the_next_open() async {
+    let config = SSHConnectionConfig(
+      host: "register-retry.example.internal", port: 22, username: "sam", credentials: [.password("pw")])
+    let identity = PushRegistrar.PushIdentity(token: "t", secretKey: "k", label: "p")
+    let store = InMemoryHostKeyStore()
+    let tried = LockedBox(0)
+    let confirm = LockedBox(false)
+    func attempt() async {
+      let ops = FakeOps()
+      ops.execResult = { _ in
+        tried.update { $0 += 1 }
+        return confirm.update { $0 } ? "tether-registered\n" : ""
+      }
+      await PushRegistrar.registerOverSSH(identity: identity, config: config, store: store, ops: ops)
+    }
+    await attempt()
+    await attempt()
+    XCTAssertEqual(tried.update { $0 }, 2, "an unconfirmed registration is retried on the next open")
+    confirm.update { $0 = true }
+    await attempt()
+    await attempt()
+    XCTAssertEqual(tried.update { $0 }, 3, "a confirmed one is not repeated within the launch")
+  }
 }

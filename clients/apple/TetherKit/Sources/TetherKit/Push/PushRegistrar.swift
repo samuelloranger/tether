@@ -41,22 +41,43 @@ public final class PushRegistrar {
     "\(notify) register \(shellQuote(identity.token)) \(shellQuote(identity.secretKey)) \(shellQuote(identity.label))"
   }
 
-  /// Hosts already told this launch, by address: the chat-only flow has no terminal
+  /// Printed only when `tether register` exited 0; a host without `tether` (127) or one whose
+  /// `register` failed prints nothing, whatever the tool version.
+  nonisolated static let registeredMarker = "tether-registered"
+
+  /// `registerCommand` that echoes `registeredMarker` only on success. The tool's own output is
+  /// dropped so a banner or a usage line can never look like the marker.
+  nonisolated static func checkedRegisterCommand(notify: String, identity: PushIdentity) -> String {
+    registerCommand(notify: notify, identity: identity) + " >/dev/null 2>&1 && echo \(registeredMarker)"
+  }
+
+  nonisolated static func registrationSucceeded(output: String) -> Bool {
+    output.split(whereSeparator: \.isNewline).contains { $0.trimmingCharacters(in: .whitespaces) == registeredMarker }
+  }
+
+  /// Hosts the host tool confirmed this launch, by address: the chat-only flow has no terminal
   /// connection to register from.
   private nonisolated static let registeredHosts = LockedBox(Set<String>())
 
-  /// One-off registration for a host opened without a terminal, once per host per launch.
-  /// shortcut: output and exit status are discarded, so a host without `tether` counts as
-  /// registered (#395).
+  /// One-off registration for a host opened without a terminal. A host counts as registered
+  /// for the launch only once the tool confirmed it; a failure is tried again on the next open.
   nonisolated static func registerOverSSH(
-    identity: PushIdentity, config: SSHConnectionConfig, store: HostKeyStore
+    identity: PushIdentity, config: SSHConnectionConfig, store: HostKeyStore,
+    ops: (any SSHConnectionOps & Sendable)? = nil
   ) async {
     let key = "\(config.username)@\(config.host):\(config.port)"
     guard registeredHosts.update({ $0.insert(key).inserted }) else { return }
-    let command = registerCommand(notify: "~/.local/bin/tether", identity: identity) + " >/dev/null 2>&1"
+    let command = checkedRegisterCommand(notify: "~/.local/bin/tether", identity: identity)
+    let output = LockedBox("")
     do {
-      try await SSHConnector.execStream(config: config, store: store, command: command) { _ in true }
-    } catch {
+      try await SSHConnector.execStream(
+        config: config, store: store, command: command, ops: ops ?? LibSSH2Ops(config: config)
+      ) { chunk in
+        output.update { $0 += chunk }
+        return true
+      }
+    } catch {}
+    if !registrationSucceeded(output: output.update { $0 }) {
       registeredHosts.update { $0.remove(key) }
     }
   }

@@ -409,14 +409,15 @@ public final class SSHTerminalController {
     listed.contains { $0.name == attach } ? attach : nil
   }
 
-  /// Once per screen; a registration that fails is tried again on the next connect.
-  /// shortcut: a non-zero exit on the host is not seen as a failure (#395).
+  /// Once per screen; a registration the host tool did not confirm (thrown exec, missing
+  /// `tether`, non-zero exit) is tried again on the next connect.
   private func schedulePushRegister() {
     guard !didRegisterPush, let id = pushIdentity else { return }
     didRegisterPush = true
-    let command = PushRegistrar.registerCommand(notify: Self.notify, identity: id)
+    let command = PushRegistrar.checkedRegisterCommand(notify: Self.notify, identity: id)
     Task {
-      if (try? await control.exec(command)) == nil { didRegisterPush = false }
+      let output = try? await control.exec(command)
+      if !PushRegistrar.registrationSucceeded(output: output ?? "") { didRegisterPush = false }
     }
   }
 
