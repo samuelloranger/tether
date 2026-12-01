@@ -99,6 +99,7 @@ public final class MacSessionTabs {
     }
     controllers[boot.attach] = boot
     teardown(state.open(boot.attach))
+    state.attachSent(boot.attach)
   }
 
   private func restartBare() async {
@@ -120,20 +121,30 @@ public final class MacSessionTabs {
     }
   }
 
-  private func ensureController(for name: String, creating: Bool = false) {
-    guard controllers[name] == nil else { return }
+  /// The returned task finishes once the controller has connected and typed its attach.
+  @discardableResult
+  private func ensureController(for name: String, creating: Bool = false) -> Task<Void, Never>? {
+    guard controllers[name] == nil else { return nil }
     if let boot = bare, !boot.hasSession || boot.status == .connecting {
       bare = nil
       controllers[name] = boot
       if creating { boot.allowCreating(name) }
-      Task { await boot.switchSession(to: name) }
-      return
+      return Task { await boot.switchSession(to: name) }
     }
     let controller = make(name, true, nil)
     if creating { controller.allowCreating(name) }
     track(controller)
     controllers[name] = controller
-    Task { await controller.connect() }
+    return Task { await controller.connect() }
+  }
+
+  /// Lists the host once the new tab's attach is out, then lets listings judge the tab.
+  private func confirmOpened(_ name: String, after attach: Task<Void, Never>?) {
+    Task {
+      await attach?.value
+      state.attachSent(name)
+      await refresh()
+    }
   }
 
   func select(_ name: String) {
@@ -167,12 +178,7 @@ public final class MacSessionTabs {
       return
     }
     teardown(state.open(name))
-    ensureController(for: name, creating: true)
-    Task {
-      // shortcut: a fixed wait for the host to list the new session; see #394.
-      try? await Task.sleep(nanoseconds: 1_500_000_000)
-      await refresh()
-    }
+    confirmOpened(name, after: ensureController(for: name, creating: true))
   }
 
   /// A new tab whose session runs `command` (already shell-quoted) in place of a login shell.
@@ -185,12 +191,7 @@ public final class MacSessionTabs {
     controller.allowCreating(name)
     track(controller)
     controllers[name] = controller
-    Task {
-      await controller.connect()
-      // shortcut: a fixed wait for the host to list the new session; see #394.
-      try? await Task.sleep(nanoseconds: 1_500_000_000)
-      await refresh()
-    }
+    confirmOpened(name, after: Task { await controller.connect() })
   }
 
   /// Never recreates: killing the last session leaves the empty state.

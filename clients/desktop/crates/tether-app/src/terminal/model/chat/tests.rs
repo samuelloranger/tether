@@ -1116,6 +1116,63 @@ fn a_prompt_that_fails_after_a_redial_is_taken_out_of_the_stored_journal() {
 }
 
 #[test]
+fn a_spawned_chat_learns_its_identity_when_output_arrives_not_after_a_fixed_wait() {
+    let mut h = Harness::new();
+    let name = h.new_chat();
+    let jobs = h.take();
+    let (_, generation, _) = h.dial_of(&jobs).expect("a dial");
+    h.jobs = jobs;
+    h.msg(ChatMsg::Dialed {
+        name: name.clone(),
+        generation,
+        result: Ok(()),
+    });
+    h.exec(|t| matches!(t, ExecTag::Answers { .. }), "{}");
+    // The first listing races the spawn and misses the chat.
+    h.exec(
+        |t| {
+            matches!(
+                t,
+                ExecTag::Inspect {
+                    why: InspectWhy::Learn,
+                    ..
+                }
+            )
+        },
+        "",
+    );
+    let learn = |h: &mut Harness| {
+        h.take().iter().any(|j| {
+            matches!(
+                j,
+                ChatJob::Exec {
+                    tag: ExecTag::Inspect {
+                        why: InspectWhy::Learn,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    };
+    h.jobs.clear();
+    for _ in 0..6 {
+        h.now += 1000;
+        h.run(|c, now, out| c.on_tick(now, out));
+    }
+    assert!(
+        !learn(&mut h),
+        "no blind retry before the host has answered"
+    );
+    h.feed(
+        &name,
+        generation,
+        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+    );
+    assert!(learn(&mut h), "the first output triggers the listing read");
+}
+
+#[test]
 fn an_idle_open_chat_does_not_rewrite_its_snapshot() {
     let mut h = Harness::new();
     let (name, generation) = h.live_chat();

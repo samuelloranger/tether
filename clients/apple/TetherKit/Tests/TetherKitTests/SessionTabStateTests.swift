@@ -59,6 +59,7 @@ final class SessionTabStateTests: XCTestCase {
   func test_a_new_tab_survives_listings_that_do_not_show_it_yet() {
     var state = state([session("a", created: 1)], active: "a")
     _ = state.open("fresh")
+    state.attachSent("fresh")
     for _ in 0..<SessionTabState.unconfirmedListings {
       _ = state.reconcile(listed: [session("a", created: 1)])
       XCTAssertEqual(state.names, ["a", "fresh"])
@@ -68,9 +69,24 @@ final class SessionTabStateTests: XCTestCase {
     XCTAssertNil(state.active)
   }
 
+  func test_a_tab_still_attaching_survives_any_number_of_listings() {
+    var state = state([session("a", created: 1)], active: "a")
+    _ = state.open("fresh")
+    for _ in 0..<(SessionTabState.unconfirmedListings + 2) {
+      let change = state.reconcile(listed: [session("a", created: 1)])
+      XCTAssertTrue(change.removed.isEmpty)
+    }
+    XCTAssertEqual(state.names, ["a", "fresh"])
+    state.attachSent("fresh")
+    for _ in 0..<SessionTabState.unconfirmedListings { _ = state.reconcile(listed: [session("a", created: 1)]) }
+    XCTAssertEqual(state.names, ["a", "fresh"], "the grace counts from the attach, not from the listings before it")
+    XCTAssertEqual(state.reconcile(listed: [session("a", created: 1)]).removed, ["fresh"])
+  }
+
   func test_a_confirmed_tab_is_dropped_when_it_disappears() {
     var state = state([session("a", created: 1)], active: "a")
     _ = state.open("fresh")
+    state.attachSent("fresh")
     _ = state.reconcile(listed: [session("a", created: 1), session("fresh", created: 5)])
     let change = state.reconcile(listed: [session("a", created: 1)])
     XCTAssertEqual(change.removed, ["fresh"])

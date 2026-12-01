@@ -5,7 +5,8 @@ import Foundation
 struct SessionTabState: Equatable {
   /// OpenSSH's default `MaxSessions`: past it the host starts refusing channels.
   static let maxAttached = 10
-  /// A tab created here may not show in `zmx ls` yet; it survives this many listings without it.
+  /// A tab created here may not show in `zmx ls` yet; once its attach is typed it survives this many
+  /// listings without it.
   static let unconfirmedListings = 3
 
   private(set) var names: [String] = []
@@ -14,6 +15,8 @@ struct SessionTabState: Equatable {
   private(set) var attention: Set<String> = []
   private var lastViewed: [String: Int] = [:]
   private var unconfirmed: [String: Int] = [:]
+  /// Tabs created here whose attach has not been typed yet: no listing can show them, so none drops them.
+  private var attaching: Set<String> = []
   private var clock = 0
   private var killed: Set<String> = []
 
@@ -64,9 +67,13 @@ struct SessionTabState: Equatable {
     if !names.contains(name) {
       names.append(name)
       unconfirmed[name] = Self.unconfirmedListings
+      attaching.insert(name)
     }
     return select(name)
   }
+
+  /// The tab's controller has typed its attach (or given up): from here on the host's listings judge it.
+  mutating func attachSent(_ name: String) { attaching.remove(name) }
 
   mutating func noteBell(_ name: String) {
     guard name != active, names.contains(name) else { return }
@@ -82,6 +89,7 @@ struct SessionTabState: Equatable {
     attention.remove(name)
     lastViewed[name] = nil
     unconfirmed[name] = nil
+    attaching.remove(name)
     guard active == name else { return nil }
     active = nil
     let next: String?
@@ -100,7 +108,7 @@ struct SessionTabState: Equatable {
     let listed = rawListed.filter { !killed.contains($0.name) }
     let listedOrder = Self.ordered(listed)
     let listedSet = Set(listedOrder)
-    for name in unconfirmed.keys {
+    for name in unconfirmed.keys where !attaching.contains(name) {
       if listedSet.contains(name) {
         unconfirmed[name] = nil
       } else if let left = unconfirmed[name] {
@@ -108,7 +116,7 @@ struct SessionTabState: Equatable {
       }
     }
     // A tab whose session ended leaves no tab active: the app never opens another by itself.
-    let gone = Set(names.filter { !listedSet.contains($0) && (unconfirmed[$0] ?? -1) < 0 })
+    let gone = Set(names.filter { !listedSet.contains($0) && !attaching.contains($0) && (unconfirmed[$0] ?? -1) < 0 })
     for name in names where gone.contains(name) {
       remove(name)
       change.removed.append(name)

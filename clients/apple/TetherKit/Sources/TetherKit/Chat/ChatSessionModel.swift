@@ -411,17 +411,19 @@ final class ChatSessionModel {
     }
   }
 
-  /// The log's identity comes from `acp ls`; a chat the dial just spawned may not be listed yet.
-  /// shortcut: three fixed 1.5 s waits for it to appear; see #394.
+  /// The log's identity comes from `acp ls`. The first read races a spawning dial, but the holder
+  /// writes the chat's meta before its attach streams a byte, so once the first output arrives
+  /// the chat is listed and one more read settles it.
   private func learnIdentity(of client: ACPClient, from first: Task<ACPChatSummary?, Never>, retry: Bool) {
     guard let inspect else { return }
     Task {
       var summary = await first.value
-      var tries = retry ? 3 : 0
-      while summary == nil, tries > 0 {
-        try? await Task.sleep(for: .seconds(1.5))
+      if summary == nil, retry {
+        let updates = await client.updates()
+        for await _ in updates {
+          if await client.receivedBytes > 0 { break }
+        }
         summary = await inspect()
-        tries -= 1
       }
       if let summary { await client.setSnapshotIdentity(ChatResume.identity(of: summary)) }
     }

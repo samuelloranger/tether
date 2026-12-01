@@ -150,4 +150,27 @@ final class ChatResumeModelTests: XCTestCase {
     XCTAssertEqual(next.offsets, [fullLog.count])
     reopened.leave()
   }
+
+  func test_a_spawned_chat_learns_its_identity_when_the_first_output_arrives_not_after_a_fixed_wait() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let reads = LockedBox(0)
+    let model = ChatSessionModel(
+      chatName: "chat-t", cwd: "/work/project", readOnly: false,
+      store: InMemoryChatJournalStore(), snapshots: InMemoryChatSnapshotStore(),
+      inspect: {
+        // The first read races the spawn and misses; later ones see the chat.
+        reads.update { $0 += 1; return $0 } == 1 ? nil : Self.summary(bytes: 1)
+      }
+    ) { _, from in try dialer.dial(from: from) }
+    Task { await model.connect() }
+    let dialed = await eventually { dialer.offsets.count == 1 }
+    XCTAssertTrue(dialed)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertEqual(reads.value, 1, "no blind retry before the host has answered")
+    stream.push(Data(#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#.utf8 + [10]))
+    let learned = await eventually(timeout: 1) { reads.value == 2 }
+    XCTAssertTrue(learned, "the listing is read as soon as output proves the holder spawned the chat")
+    model.leave()
+  }
 }
