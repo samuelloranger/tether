@@ -37,8 +37,9 @@ struct RandomartGridView: View {
     case 3...5: return TetherColors.accent
     case 6...9: return TetherColors.success
     case 10...14: return TetherColors.warning
-    case 15: return TetherColors.accent // start
-    default: return TetherColors.danger // end
+    case SSHRandomart.startMark: return TetherColors.accent
+    case SSHRandomart.endMark: return TetherColors.danger
+    default: return .clear
     }
   }
 }

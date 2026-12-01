@@ -66,9 +66,6 @@ pub enum PointerShape {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuRequest {
-    /// Right-click on a tab.
-    #[allow(dead_code)] // Slint tab menu → glue::apply_on_ui
-    Tab { name: String },
     /// Right-click on a link: Copy link, plus the click's usual Copy or Paste.
     Link { url: String, copy_selection: bool },
 }
@@ -295,8 +292,6 @@ pub enum UiEffect {
     Pointer(PointerShape),
     Tooltip(Option<String>),
     Menu(MenuRequest),
-    #[allow(dead_code)] // send-file dialog path (platform::pick_files in glue)
-    PickFiles,
     AllowIme,
     FocusSearch,
     Git(Box<GitView>),

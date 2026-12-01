@@ -615,7 +615,6 @@ pub fn apply_on_ui(w: &AppWindow, fx: UiEffect) {
         }
         UiEffect::Pointer(shape) => vm.set_hand_cursor(shape == PointerShape::Hand),
         UiEffect::Tooltip(tip) => vm.set_tooltip(tip.unwrap_or_default().into()),
-        UiEffect::Menu(MenuRequest::Tab { name }) => vm.set_menu_tab(name.into()),
         UiEffect::Menu(MenuRequest::Link {
             url,
             copy_selection,
@@ -630,8 +629,7 @@ pub fn apply_on_ui(w: &AppWindow, fx: UiEffect) {
         | UiEffect::Toast { .. }
         | UiEffect::OpenUrl(_)
         | UiEffect::SetClipboard(_)
-        | UiEffect::BringToFront
-        | UiEffect::PickFiles => {}
+        | UiEffect::BringToFront => {}
         UiEffect::FocusSearch => vm.set_search_focus_seq(vm.get_search_focus_seq() + 1),
         UiEffect::Git(view) => crate::terminal::gitview::apply(w, *view),
         UiEffect::Chat(screen) => crate::terminal::chatview::apply(w, *screen),
