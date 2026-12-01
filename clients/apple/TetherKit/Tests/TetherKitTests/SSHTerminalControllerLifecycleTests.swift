@@ -58,7 +58,7 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
       guard command.contains(" register ") else { return "" }
       registers.update { $0 += 1 }
       if failing.update({ $0 }) { throw SSHConnectError.transport("dropped") }
-      return ""
+      return "\(PushRegistrar.registeredMarker)\n"
     }
     let store = InMemoryHostKeyStore()
     let controller = SSHTerminalController(
@@ -85,6 +85,46 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
       script.dials == 2 && registers.update { $0 } > failedAttempts
     }
     XCTAssertTrue(retried, "a registration that failed must not count as done")
+    await controller.leave()
+  }
+
+  func test_a_push_registration_the_host_tool_did_not_confirm_is_tried_again_on_the_next_connect() async {
+    let first = ScriptedByteStream()
+    let second = ScriptedByteStream()
+    let script = DialScript([first, second])
+    let registers = LockedBox(0)
+    let failing = LockedBox(true)
+    let execResult: (String) throws -> String = { command in
+      guard command.contains(" register ") else { return "" }
+      registers.update { $0 += 1 }
+      // The command ran but `tether` was missing or exited non-zero: no marker, no throw.
+      return failing.update({ $0 }) ? "" : "\(PushRegistrar.registeredMarker)\n"
+    }
+    let store = InMemoryHostKeyStore()
+    let controller = SSHTerminalController(
+      title: "test", config: config, hostKeyStore: store, attach: "work",
+      pushIdentity: .init(token: "t", secretKey: "k", label: "phone"),
+      dial: { try await script.dial($0, $1) },
+      // A redial cuts the control session; the next command opens a new one.
+      control: ControlConnection(config: config, store: store) {
+        let ops = FakeOps()
+        ops.execResult = execResult
+        return ops
+      })
+      .creating("work")
+    await controller.connect()
+    let tried = await eventually { registers.update { $0 } >= 1 }
+    XCTAssertTrue(tried)
+    // Lets a control-session retry of the failed attempt land before counting.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let failedAttempts = registers.update { $0 }
+    failing.update { $0 = false }
+
+    await first.close()
+    let retried = await eventually {
+      script.dials == 2 && registers.update { $0 } > failedAttempts
+    }
+    XCTAssertTrue(retried, "a registration without the success marker must not count as done")
     await controller.leave()
   }
 
