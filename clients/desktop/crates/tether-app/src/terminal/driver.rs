@@ -411,7 +411,7 @@ impl<R: Remote, U: UiPort> Driver<R, U> {
                         match r.attach(&name, size).await {
                             Ok((sink, mut events)) => {
                                 let (txr, n) = (tx.clone(), name.clone());
-                                // Drain without pause: M3's queue holds 1024 events, and a
+                                // Drain without pause: tether-ssh's event queue holds 1024 events, and a
                                 // full queue in one tab stalls every channel on the connection.
                                 let reader = tokio::spawn(async move {
                                     while let Some(PtyEvent::Data(bytes)) = events.recv().await {
@@ -640,7 +640,7 @@ mod tests {
         let (ui, send, _h) = start(remote.clone()).await;
         send(Msg::SelectTab("a".into()));
         tokio::time::sleep(Duration::from_millis(100)).await;
-        // More than M3's 1024-event queue: the reader must keep draining a background tab.
+        // More than tether-ssh's 1024-event queue: the reader must keep draining a background tab.
         for _ in 0..1500 {
             remote.push("b", b"x").await;
         }

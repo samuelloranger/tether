@@ -21,7 +21,6 @@ struct Watch {
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 static REGISTERED: std::sync::Once = std::sync::Once::new();
 
-/// The interface holding `local`, by name.
 pub fn interface_of(local: IpAddr, addrs: &[(String, IpAddr)]) -> Option<&str> {
     addrs
         .iter()

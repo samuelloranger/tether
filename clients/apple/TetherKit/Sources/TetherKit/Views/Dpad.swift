@@ -124,7 +124,7 @@ public struct DpadView: View {
     stopRepeat()
     active = next
     guard let next else { return }
-    // The RN cluster taps a light impact per arrow — without it a drag that
+    // A light impact per arrow: without it a drag that
     // locks a new direction gives no signal that anything was sent.
     Self.feedback.impactOccurred()
     onArrow(next)

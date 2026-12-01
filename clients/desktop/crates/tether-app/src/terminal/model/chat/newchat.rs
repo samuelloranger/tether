@@ -129,7 +129,6 @@ pub struct NewChat {
     pub saved_servers: Vec<McpServer>,
     /// Names of the saved servers switched on for this chat.
     pub chosen_servers: Vec<String>,
-    /// The Add server form is open.
     pub adding_server: bool,
     pub server_error: Option<String>,
     /// The conversation whose deletion is running on the host.

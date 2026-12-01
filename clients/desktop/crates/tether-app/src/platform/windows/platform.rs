@@ -65,7 +65,7 @@ impl Platform for WindowsPlatform {
         shell::open_url(url);
     }
     fn set_clipboard(&self, text: &str) {
-        // arboard (already an M5 dependency) owns the clipboard properly and retries a held one.
+        // arboard (already a dependency) owns the clipboard properly and retries a held one.
         if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_owned())) {
             tracing::debug!("copy failed: {e}");
         }

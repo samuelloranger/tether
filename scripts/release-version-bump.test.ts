@@ -28,7 +28,6 @@ function copyManifests(): string {
   return dir;
 }
 
-/** Version recorded in a lock file for one package. */
 function lockVersion(lock: string, name: string): string | undefined {
   return lock.match(new RegExp(`name = "${name}"\\nversion = "([^"]+)"`))?.[1];
 }

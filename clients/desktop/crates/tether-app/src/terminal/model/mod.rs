@@ -101,7 +101,7 @@ pub enum Msg {
     Focus(bool),
     Modifiers(Mods),
     SelectTab(String),
-    #[allow(dead_code)] // Slint shortcuts + unit tests
+    #[allow(dead_code)] // built by tests; real shortcuts arrive as TetherCommand
     TabShortcut(TabJump),
     NewSessionBegin,
     NewSessionCommit(String),

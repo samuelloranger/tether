@@ -753,7 +753,7 @@ mod tests {
         }
     }
 
-    /// Scripts the old fixed list missed; any Windows install has fonts for them.
+    /// Scripts a fixed fallback list would miss; any Windows install has fonts for them.
     #[cfg(windows)]
     #[test]
     fn directwrite_finds_a_face_for_any_script() {

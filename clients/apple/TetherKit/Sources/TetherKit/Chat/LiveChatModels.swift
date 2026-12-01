@@ -65,7 +65,7 @@ final class LiveChatModels {
     order.removeAll()
   }
 
-  /// Number of chats still connected, for a test or a future budget display.
+  /// Number of chats still connected; read by tests.
   var liveCount: Int { entries.count }
 
   private func touch(_ name: String) {

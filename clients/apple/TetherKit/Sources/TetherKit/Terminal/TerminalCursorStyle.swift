@@ -65,7 +65,6 @@ extension TerminalCursorStyle {
     }
   }
 
-  /// The DECSCUSR parameter that selects this style.
   var decscusrParameter: Int {
     switch shape {
     case .block: blink ? 1 : 2

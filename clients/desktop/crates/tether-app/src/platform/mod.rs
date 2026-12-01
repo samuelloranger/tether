@@ -17,7 +17,7 @@ pub use windows::{apply_caption, placement_visible, show_error_box, system_uses_
 #[cfg(target_os = "linux")]
 pub use linux::{show_error_box, system_uses_light};
 
-// Linux window decorations follow the winit theme `App::apply_palette` sets, so there is no caption to colour.
+// Linux window decorations follow the winit theme `App::refresh_scene` sets, so there is no caption to colour.
 #[cfg(not(windows))]
 pub fn apply_caption(_hwnd: isize, _background: u32, _dark: bool) {}
 

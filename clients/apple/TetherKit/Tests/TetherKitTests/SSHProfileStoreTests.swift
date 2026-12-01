@@ -16,7 +16,6 @@ final class SSHProfileStoreTests: XCTestCase {
     let kv = InMemoryKV()
     let p = profile("a")
     SSHProfileStore(storage: kv).add(p)
-    // A fresh store over the same storage sees the persisted profile.
     XCTAssertEqual(SSHProfileStore(storage: kv).list(), [p])
   }
 

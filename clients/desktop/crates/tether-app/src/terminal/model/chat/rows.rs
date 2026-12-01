@@ -47,7 +47,6 @@ fn number(n: Option<usize>) -> String {
     n.map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// Items that stay in the scroll: an unanswered permission or question lives in its card.
 /// The transcript's items: pending asks live in their cards and queued messages above the
 /// composer until they start.
 pub fn visible(state: &ChatState) -> Vec<Item> {

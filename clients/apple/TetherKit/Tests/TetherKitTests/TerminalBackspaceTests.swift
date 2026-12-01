@@ -39,7 +39,6 @@ final class TerminalBackspaceTests: XCTestCase {
     return (view, coordinator)
   }
 
-  /// One real press: the document loses a character, so one DEL goes out.
   func testOnePressSendsOneDel() {
     var sent: [String] = []
     let (view, coordinator) = makeView { sent.append($0) }
@@ -66,7 +65,6 @@ final class TerminalBackspaceTests: XCTestCase {
     XCTAssertEqual(sent, ["\u{7F}"], "one press must never delete two characters")
   }
 
-  /// A callback that changes nothing puts nothing on the wire.
   func testACallbackThatDeletesNothingSendsNothing() {
     var sent: [String] = []
     let (view, coordinator) = makeView { sent.append($0) }
@@ -104,7 +102,6 @@ final class TerminalBackspaceTests: XCTestCase {
     XCTAssertTrue(sent.allSatisfy { $0 == "\u{7F}" })
   }
 
-  /// The flush runs on its own without a test driving it.
   func testTheFlushHappensOnItsOwnRunloopTurn() {
     var sent: [String] = []
     let delivered = expectation(description: "DEL reaches the wire without a manual flush")
@@ -149,7 +146,6 @@ final class TerminalBackspaceTests: XCTestCase {
     XCTAssertEqual(view.selectedRange.length, 0)
   }
 
-  /// Typing is forwarded verbatim and never mutates the hidden document.
   func testTypedTextIsForwardedWithoutEditingTheDocument() {
     var sent: [String] = []
     let (view, coordinator) = makeView { sent.append($0) }
