@@ -22,25 +22,21 @@ public enum TetherMacWindow {
   }
 
   #if targetEnvironment(macCatalyst)
-  @MainActor private static var pendingScenes = Set<ObjectIdentifier>()
-
   /// A geometry request made while the scene is still connecting is silently dropped, so it
-  /// waits for the scene to be active.
+  /// waits for the scene to be active. A second call before then adds a second one-shot
+  /// observer; `requestDefaultSize` lets only the first one through.
   @MainActor private static func sizeOnFirstLaunch(_ scene: UIWindowScene) {
-    let id = ObjectIdentifier(scene)
-    guard !UserDefaults.standard.bool(forKey: sizedKey), !pendingScenes.contains(id) else { return }
+    guard !UserDefaults.standard.bool(forKey: sizedKey) else { return }
     if scene.activationState == .foregroundActive {
       requestDefaultSize(scene)
       return
     }
-    pendingScenes.insert(id)
     var token: NSObjectProtocol?
     token = NotificationCenter.default.addObserver(
       forName: UIScene.didActivateNotification, object: scene, queue: .main
     ) { [weak scene] _ in
       if let token { NotificationCenter.default.removeObserver(token) }
       MainActor.assumeIsolated {
-        pendingScenes.remove(id)
         if let scene { requestDefaultSize(scene) }
       }
     }

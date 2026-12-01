@@ -304,8 +304,9 @@ public struct TerminalInputBridge: UIViewRepresentable {
     // The document is invisible filler that keeps the delete key repeating (see
     // `refillFiller`); syncing a text binding here would wipe it on every update.
     uiView.refillFiller()
+    uiView.focusOnceInWindow = false
     if isFocused.wrappedValue, !uiView.isFirstResponder {
-      uiView.becomeFirstResponder()
+      if !uiView.becomeFirstResponder(), uiView.window == nil { uiView.focusOnceInWindow = true }
     } else if !isFocused.wrappedValue, uiView.isFirstResponder {
       uiView.resignFirstResponder()
     }
@@ -532,6 +533,16 @@ public final class TerminalInputTextView: UITextView {
   public override func becomeFirstResponder() -> Bool {
     refillFiller()
     return super.becomeFirstResponder()
+  }
+
+  /// Focus asked for before the view had a window (a screen still appearing): taken once it has.
+  var focusOnceInWindow = false
+
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window != nil, focusOnceInWindow else { return }
+    focusOnceInWindow = false
+    _ = becomeFirstResponder()
   }
 
   public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
