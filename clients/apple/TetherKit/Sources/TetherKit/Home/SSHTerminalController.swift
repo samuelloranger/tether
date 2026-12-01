@@ -420,14 +420,19 @@ public final class SSHTerminalController {
     }
   }
 
-  /// Retries while the attached session is missing: a just-attached one can miss the first
-  /// `zmx ls` (separate connection) before the daemon registers it.
+  /// How long after an attach a listing may still miss the session.
+  static let attachListingGrace: Duration = .seconds(2)
+
+  /// Retries while a session attached moments ago is missing: it can miss the first `zmx ls`
+  /// (separate connection) before the daemon registers it. One that ended stays missing, so
+  /// later refreshes don't wait for it.
   public func refreshSessions() async {
+    let justAttached = lastAttachWrite.map { .now - $0 < Self.attachListingGrace } ?? false
     var listed = false
     for attempt in 0..<3 {
       if let output = try? await control.exec("\(Self.zmx) ls") {
         let parsed = ZmxSession.parse(output)
-        let attachedMissing = hasSession && !parsed.contains { $0.name == attach }
+        let attachedMissing = hasSession && justAttached && !parsed.contains { $0.name == attach }
         if !attachedMissing || attempt == 2 {
           sessions = parsed
           mayCreate.subtract(parsed.map(\.name))

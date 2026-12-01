@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -209,6 +210,43 @@ func TestACPPushDuringHandshakeWaitsForTheHandshakeNotTheGrace(t *testing.T) {
 			defer mu.Unlock()
 			if pushed == tc.attaches {
 				t.Fatalf("pushed = %v with attached = %v", pushed, tc.attaches)
+			}
+		})
+	}
+}
+
+func TestACPServeEndsEveryHandshakeExactlyOnce(t *testing.T) {
+	for _, tc := range []struct{ name, first string }{
+		{"connection closed", ""},
+		{"malformed line", "x\n"},
+		{"offset past the log", "5 0\n"},
+		{"answer", "answer {}\n"},
+		{"client registers", "0 0 me\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := os.CreateTemp(t.TempDir(), "log")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			s := &acpDaemonState{live: map[*acpClient]struct{}{}, log: log, notify: make(chan struct{})}
+			server, client := net.Pipe()
+			done := make(chan struct{})
+			go func() { s.serve(server); close(done) }()
+			waitFor(t, "handshake counted", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.handshaking == 1 })
+			if tc.first == "" {
+				client.Close()
+			} else {
+				go func() { _, _ = io.Copy(io.Discard, client) }()
+				_, _ = client.Write([]byte(tc.first))
+			}
+			waitFor(t, "handshake ended", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.handshaking == 0 })
+			client.Close()
+			<-done
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.handshaking != 0 {
+				t.Fatalf("handshaking = %d after the connection ended", s.handshaking)
 			}
 		})
 	}

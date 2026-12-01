@@ -105,6 +105,23 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
     await controller.leave()
   }
 
+  func test_an_attached_session_that_ended_is_not_waited_for() async {
+    let ops = FakeOps()
+    let listings = LockedBox(0)
+    ops.execResult = { command in
+      guard command.hasSuffix(" ls") else { return "" }
+      listings.update { $0 += 1 }
+      return "name=other\tpid=1\tclients=0\tcreated=0\tcwd=x\n"
+    }
+    let controller = makeController(DialScript([ScriptedByteStream()]), ops)
+    await controller.connect()
+    try? await Task.sleep(for: SSHTerminalController.attachListingGrace + .milliseconds(300))
+    let before = listings.update { $0 }
+    await controller.refreshSessions()
+    XCTAssertEqual(listings.update { $0 } - before, 1, "a refresh long after the attach asks once")
+    await controller.leave()
+  }
+
   private func countingDials(_ fail: @escaping @Sendable (Int) -> SSHConnectError?) -> (SSHTerminalController, LockedBox<Int>) {
     let dials = LockedBox(0)
     let store = InMemoryHostKeyStore()
