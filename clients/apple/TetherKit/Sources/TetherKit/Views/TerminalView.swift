@@ -225,6 +225,15 @@ public struct TerminalAccessoryBar: View {
   }
 }
 
+/// Answers each bump of a focus-request counter exactly once.
+enum FocusRequestGate {
+  static func consume(_ request: Int, handled: inout Int) -> Bool {
+    guard request != handled else { return false }
+    handled = request
+    return true
+  }
+}
+
 /// Bridges the system keyboard to PTY input with an accessory toolbar.
 public struct TerminalInputBridge: UIViewRepresentable {
   public var accessory: AnyView
@@ -237,6 +246,9 @@ public struct TerminalInputBridge: UIViewRepresentable {
   public var compactAccessory = false
   public var onSubmitBytes: (String) -> Void
   public var isFocused: Binding<Bool>
+  /// Bump to make the bridge take first responder again even when `isFocused` is already
+  /// true: the binding alone only reacts to a change.
+  public var focusRequest = 0
 
   public init(
     accessory: AnyView,
@@ -244,8 +256,10 @@ public struct TerminalInputBridge: UIViewRepresentable {
     accessoryInteractive: Bool = true,
     compactAccessory: Bool = false,
     onSubmitBytes: @escaping (String) -> Void,
-    isFocused: Binding<Bool>
+    isFocused: Binding<Bool>,
+    focusRequest: Int = 0
   ) {
+    self.focusRequest = focusRequest
     self.accessory = accessory
     self.showsAccessory = showsAccessory
     self.accessoryInteractive = accessoryInteractive
@@ -299,7 +313,10 @@ public struct TerminalInputBridge: UIViewRepresentable {
     // The document is invisible filler that keeps the delete key repeating (see
     // `refillFiller`); syncing a text binding here would wipe it on every update.
     uiView.refillFiller()
+    let requested = FocusRequestGate.consume(focusRequest, handled: &context.coordinator.handledFocusRequest)
     if isFocused.wrappedValue, !uiView.isFirstResponder {
+      uiView.becomeFirstResponder()
+    } else if requested, isFocused.wrappedValue {
       uiView.becomeFirstResponder()
     } else if !isFocused.wrappedValue, uiView.isFirstResponder {
       uiView.resignFirstResponder()
@@ -315,6 +332,7 @@ public struct TerminalInputBridge: UIViewRepresentable {
   public final class Coordinator: NSObject, UITextViewDelegate {
     let onSubmitBytes: (String) -> Void
     let isFocused: Binding<Bool>
+    var handledFocusRequest = 0
 
     init(onSubmitBytes: @escaping (String) -> Void, isFocused: Binding<Bool>) {
       self.onSubmitBytes = onSubmitBytes

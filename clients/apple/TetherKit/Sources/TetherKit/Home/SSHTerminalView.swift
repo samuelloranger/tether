@@ -15,6 +15,7 @@ public struct SSHTerminalView: View {
   @State private var answering: AgentQuestionTarget?
 
   @State private var focused = false
+  @State private var focusRequest = 0
   @State private var accessory = TerminalAccessoryModel()
   @State private var drawerOpen = false
   @State private var containerWidth: CGFloat = 0
@@ -508,7 +509,8 @@ public struct SSHTerminalView: View {
         accessoryInteractive: drawerProgress == 0,
         compactAccessory: preferences.compactKeys,
         onSubmitBytes: submit,
-        isFocused: $focused
+        isFocused: $focused,
+        focusRequest: focusRequest
       )
       .id(ObjectIdentifier(controller))
       .frame(height: 1)
@@ -1131,15 +1133,12 @@ public struct SSHTerminalView: View {
       || pendingKill != nil || pendingChatKill != nil || showNewChat || answering != nil || tabs?.draftName != nil
   }
 
-  /// A desktop terminal takes typing without a click. Flipped off and on because the
-  /// bridge only reacts to a change of the binding.
-  /// shortcut: an 80 ms timer stands in for a focus request the bridge can see (#396).
+  /// A desktop terminal takes typing without a click: the request makes the bridge take
+  /// first responder even when `focused` is already true.
   private func refocusOnMac() {
     guard tabs != nil, !modalOpen else { return }
-    focused = false
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-      if !modalOpen { focused = true }
-    }
+    focused = true
+    focusRequest += 1
   }
 
   private var menuActions: TerminalMenuActions? {

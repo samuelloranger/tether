@@ -21,22 +21,47 @@ public enum TetherMacWindow {
     #endif
   }
 
+  /// A geometry request made while the scene is still connecting is silently dropped, so
+  /// the request waits for the scene to be active. The flag is set with the request and
+  /// cleared again if the system reports it failed, so a dropped request is retried.
+  static func needsDefaultSize(sized: Bool, requestPending: Bool) -> Bool {
+    !sized && !requestPending
+  }
+
   #if targetEnvironment(macCatalyst)
+  @MainActor private static var pendingScenes = Set<ObjectIdentifier>()
+
   @MainActor private static func sizeOnFirstLaunch(_ scene: UIWindowScene) {
-    guard !UserDefaults.standard.bool(forKey: sizedKey) else { return }
-    // Asked for while the scene is still connecting, the update is silently dropped.
-    // shortcut: a 0.3 s timer, not the scene's activation; see #396.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak scene] in
-      guard let scene, !UserDefaults.standard.bool(forKey: sizedKey) else { return }
-      let current = scene.effectiveGeometry.systemFrame
-      let frame = CGRect(
-        x: current.midX - defaultSize.width / 2, y: current.midY - defaultSize.height / 2,
-        width: defaultSize.width, height: defaultSize.height
-      )
-      UserDefaults.standard.set(true, forKey: sizedKey)
-      scene.requestGeometryUpdate(.Mac(systemFrame: frame)) { _ in
-        UserDefaults.standard.set(false, forKey: sizedKey)
+    let id = ObjectIdentifier(scene)
+    guard needsDefaultSize(sized: UserDefaults.standard.bool(forKey: sizedKey), requestPending: pendingScenes.contains(id))
+    else { return }
+    if scene.activationState == .foregroundActive {
+      requestDefaultSize(scene)
+      return
+    }
+    pendingScenes.insert(id)
+    var token: NSObjectProtocol?
+    token = NotificationCenter.default.addObserver(
+      forName: UIScene.didActivateNotification, object: scene, queue: .main
+    ) { [weak scene] _ in
+      if let token { NotificationCenter.default.removeObserver(token) }
+      MainActor.assumeIsolated {
+        pendingScenes.remove(id)
+        if let scene { requestDefaultSize(scene) }
       }
+    }
+  }
+
+  @MainActor private static func requestDefaultSize(_ scene: UIWindowScene) {
+    guard !UserDefaults.standard.bool(forKey: sizedKey) else { return }
+    let current = scene.effectiveGeometry.systemFrame
+    let frame = CGRect(
+      x: current.midX - defaultSize.width / 2, y: current.midY - defaultSize.height / 2,
+      width: defaultSize.width, height: defaultSize.height
+    )
+    UserDefaults.standard.set(true, forKey: sizedKey)
+    scene.requestGeometryUpdate(.Mac(systemFrame: frame)) { _ in
+      UserDefaults.standard.set(false, forKey: sizedKey)
     }
   }
   #endif
