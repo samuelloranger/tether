@@ -346,8 +346,9 @@ public final class SSHTerminalController {
           let command = launchCommands.removeValue(forKey: attach)
           if let line = ZmxSwitch.attachCommand(zmx: Self.zmx, name: attach, command: command) {
             hasSession = true
+            let mark = await pipeline.signalMark(.attachUp)
             pipeline.outbound.yield(.input(line, key: sessionKey))
-            lastAttachWrite = .now
+            lastAttachWrite = (.now, mark)
           } else {
             hasSession = false
             status = .failed("Invalid session name: \(attach.debugDescription)")
@@ -427,7 +428,7 @@ public final class SSHTerminalController {
   /// (separate connection) before the daemon registers it. One that ended stays missing, so
   /// later refreshes don't wait for it.
   public func refreshSessions() async {
-    let justAttached = lastAttachWrite.map { .now - $0 < Self.attachListingGrace } ?? false
+    let justAttached = lastAttachWrite.map { .now - $0.at < Self.attachListingGrace } ?? false
     var listed = false
     for attempt in 0..<3 {
       if let output = try? await control.exec("\(Self.zmx) ls") {
@@ -526,9 +527,10 @@ public final class SSHTerminalController {
   /// never interleave: the second's attach would land inside the session the first opened.
   @ObservationIgnored private var switchQueue: Task<Void, Never>?
   @ObservationIgnored private var latestSwitch = 0
-  /// When an attach was last typed, by a connect or a switch: the next detach key waits until
-  /// that attach has had time to start, however long after it the tap came.
-  @ObservationIgnored private var lastAttachWrite: ContinuousClock.Instant?
+  /// When an attach was last typed, by a connect or a switch, and how many attach redraws the
+  /// PTY had shown by then: the next detach key waits until that attach is up, however long
+  /// after it the tap came.
+  @ObservationIgnored private var lastAttachWrite: (at: ContinuousClock.Instant, clears: Int)?
 
   /// Detaches the zmx client holding the PTY and attaches from the shell underneath, so the
   /// program in the session we leave is never typed into and keeps running. Switches run one
@@ -542,8 +544,8 @@ public final class SSHTerminalController {
       guard let self, ticket == self.latestSwitch else { return }
       // This detach key must not reach the shell while the previous attach starts up.
       if let last = self.lastAttachWrite {
-        let ready = last + .nanoseconds(Int64(ZmxSwitch.settleNanoseconds))
-        if ready > .now { try? await Task.sleep(until: ready, clock: .continuous) }
+        let ready = last.at + .nanoseconds(Int64(ZmxSwitch.settleNanoseconds))
+        await self.pipeline.waitForSignal(.attachUp, after: last.clears, ceiling: ready - .now)
         guard ticket == self.latestSwitch else { return }
       }
       await self.performSwitch(to: name)
@@ -577,12 +579,19 @@ public final class SSHTerminalController {
     }
     await pipeline.holdFramesForSwitch()
     let command = launchCommands.removeValue(forKey: name)
+    var detachMark = 0
+    var attachMark = 0
     for (index, write) in ZmxSwitch.writes(typing: typing, zmx: Self.zmx, name: name, command: command).enumerated() {
-      // Separate writes: the detach key's own read must not carry the command.
-      if index > 0 { try? await Task.sleep(nanoseconds: ZmxSwitch.settleNanoseconds) }
+      // Separate writes: the detach key's own read must not carry the command, so the next
+      // write waits for the client's detach to show in the output.
+      if index > 0 {
+        await pipeline.waitForSignal(.detached, after: detachMark, ceiling: .nanoseconds(Int64(ZmxSwitch.settleNanoseconds)))
+      }
+      detachMark = await pipeline.signalMark(.detached)
+      attachMark = await pipeline.signalMark(.attachUp)
       pipeline.outbound.yield(.input(write, key: sessionKey))
     }
-    lastAttachWrite = .now
+    lastAttachWrite = (.now, attachMark)
     if wasAttached { flushPushInBackground(session: departing) }
   }
 

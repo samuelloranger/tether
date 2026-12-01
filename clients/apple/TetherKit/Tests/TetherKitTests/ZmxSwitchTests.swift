@@ -70,3 +70,20 @@ final class ZmxSessionNameTests: XCTestCase {
     XCTAssertEqual(ZmxSwitch.writes(typing: .detachThenAttach, zmx: "zmx", name: "-x"), [])
   }
 }
+
+final class OutputScanTests: XCTestCase {
+  func test_counts_a_pattern_split_across_reads() {
+    var scan = OutputScan(pattern: Array("\u{1B}[2J\u{1B}[H".utf8))
+    scan.feed(Data("x\u{1B}[2".utf8))
+    XCTAssertEqual(scan.count, 0)
+    scan.feed(Data("J\u{1B}[Hy\u{1B}[2J\u{1B}[H".utf8))
+    XCTAssertEqual(scan.count, 2)
+  }
+
+  func test_a_match_in_the_kept_tail_is_not_counted_twice() {
+    var scan = OutputScan(pattern: Array("\u{1B}c".utf8))
+    scan.feed(Data("a\u{1B}c".utf8))
+    scan.feed(Data("b".utf8))
+    XCTAssertEqual(scan.count, 1)
+  }
+}

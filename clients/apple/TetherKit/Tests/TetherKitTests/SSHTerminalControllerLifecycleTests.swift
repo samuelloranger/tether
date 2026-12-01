@@ -320,6 +320,57 @@ final class SSHTerminalControllerLifecycleTests: XCTestCase {
     await controller.leave()
   }
 
+  /// With the host's output showing the client detach, the attach follows at once rather than
+  /// after the ceiling, and still as its own write.
+  func test_a_switch_types_the_attach_as_soon_as_the_detach_shows_in_the_output() async throws {
+    let stream = ScriptedByteStream()
+    let ops = FakeOps()
+    ops.execResult = { _ in "" }
+    let controller = makeController(DialScript([stream]), ops)
+    await controller.connect()
+    stream.push(Data("\u{1B}[2J\u{1B}[H".utf8))
+    let host = Task {
+      _ = await eventually { stream.writtenText.contains("\u{1C}") }
+      stream.push(Data("\u{1B}c$ ".utf8))
+    }
+    await controller.switchSession(to: "b")
+    await host.value
+
+    let writes = stream.timedWrites
+    let detach = try XCTUnwrap(writes.firstIndex { $0.text == "\u{1C}" })
+    let attach = try XCTUnwrap(writes.firstIndex { $0.text.contains("attach 'b'") })
+    XCTAssertGreaterThan(attach, detach)
+    XCTAssertLessThan(writes[attach].at - writes[detach].at, .milliseconds(150))
+    await controller.leave()
+  }
+
+  /// The next detach key goes out once the previous attach has cleared the screen, not after
+  /// the full ceiling.
+  func test_a_switch_right_after_another_goes_once_the_previous_attach_is_up() async throws {
+    let stream = ScriptedByteStream()
+    let ops = FakeOps()
+    ops.execResult = { _ in "" }
+    let controller = makeController(DialScript([stream]), ops)
+    await controller.connect()
+    let attached = await eventually { stream.writtenText.contains("attach '") }
+    XCTAssertTrue(attached)
+    stream.push(Data("\u{1B}[2J\u{1B}[H".utf8))
+    // Let the read loop count the redraw before the tap.
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    let host = Task {
+      _ = await eventually { stream.writtenText.contains("\u{1C}") }
+      stream.push(Data("\u{1B}c$ ".utf8))
+    }
+    await controller.switchSession(to: "b")
+    await host.value
+
+    let writes = stream.timedWrites
+    let first = try XCTUnwrap(writes.firstIndex { $0.text.contains("attach '") })
+    let detach = try XCTUnwrap(writes[(first + 1)...].firstIndex { $0.text.contains("\u{1C}") })
+    XCTAssertLessThan(writes[detach].at - writes[first].at, .milliseconds(150))
+    await controller.leave()
+  }
+
   /// A connect types an attach too: a switch tapped right after it waits the same way.
   func test_a_switch_right_after_connecting_waits_for_the_first_attach_to_settle() async throws {
     let stream = ScriptedByteStream()

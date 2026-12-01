@@ -20,9 +20,11 @@ enum ZmxSwitch {
   static let killLine = "\u{15}"
 
   /// zmx drops whatever shares a read with the detach key. Measured: in the same write the
-  /// attach is always lost, a few ms later it always lands; this is margin over that.
-  /// shortcut: a fixed delay, not a sign that the detach landed; a slow host can still lose
-  /// the command. Replace with a signal from the PTY or the control connection (#393).
+  /// attach is always lost, a few ms later it always lands. The switch waits for the PTY to
+  /// show the detach (`SwitchSignal.detached`) and the attach coming up (`.attachUp`); this is
+  /// only the ceiling on each wait.
+  /// shortcut: a host whose zmx prints neither signal (a shell with no session to detach from,
+  /// an older zmx) waits the full ceiling; it goes when every supported zmx prints them.
   static let settleNanoseconds: UInt64 = 250_000_000
 
   /// A CLI agent renders inline, not on the alt-screen, so a typed `zmx attach` lands in its
@@ -39,7 +41,7 @@ enum ZmxSwitch {
   }
 
   /// The PTY writes the switch performs, in order. More than one element means
-  /// they must reach the host as separate writes, `settleNanoseconds` apart.
+  /// they must reach the host as separate writes, the detach seen in the output between them.
   static func writes(typing: Typing, zmx: String, name: String, command: String? = nil) -> [String] {
     guard let attach = attachCommand(zmx: zmx, name: name, command: command) else { return [] }
     switch typing {

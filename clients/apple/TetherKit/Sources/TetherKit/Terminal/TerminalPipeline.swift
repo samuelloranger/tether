@@ -115,6 +115,18 @@ actor TerminalPipeline {
   }
   /// What the zmx client writes before it replays a session.
   private static let attachClear = Array("\u{1B}[2J\u{1B}[H".utf8)
+  /// What the zmx client writes when it detaches: a full terminal reset, before the shell redraws.
+  private static let detachReset = Array("\u{1B}c".utf8)
+  private var detachScan = OutputScan(pattern: TerminalPipeline.detachReset)
+  private var attachScan = OutputScan(pattern: TerminalPipeline.attachClear)
+  private var signalWaiters: [UInt64: SignalWaiter] = [:]
+  private var signalWaiterCount: UInt64 = 0
+  private struct SignalWaiter {
+    var signal: SwitchSignal
+    var after: Int
+    var continuation: CheckedContinuation<Void, Never>
+    var ceiling: Task<Void, Never>?
+  }
   static let switchHoldQuiet = Duration.milliseconds(60)
   private var switchHoldLimit = Duration.seconds(2)
   private var switchHolds: UInt64 = 0
@@ -428,6 +440,9 @@ actor TerminalPipeline {
   }
 
   private func applyOutput(_ bytes: Data) {
+    detachScan.feed(bytes)
+    attachScan.feed(bytes)
+    resumeSignalWaiters()
     if unpaintedGrow, growSettled { unpaintedGrow = false }
     outputBuffer.append(bytes)
     if let emulator {
@@ -447,6 +462,43 @@ actor TerminalPipeline {
   }
 
   // MARK: - Session switch
+
+  /// How many times `signal` has appeared in the host's output. Take it before the write that
+  /// should provoke the signal, then pass it to `waitForSignal`.
+  func signalMark(_ signal: SwitchSignal) -> Int { count(of: signal) }
+
+  /// Returns once `signal` has appeared after `mark`, or after `ceiling`, whichever is first.
+  func waitForSignal(_ signal: SwitchSignal, after mark: Int, ceiling: Duration) async {
+    guard count(of: signal) <= mark, ceiling > .zero else { return }
+    signalWaiterCount += 1
+    let id = signalWaiterCount
+    await withCheckedContinuation { continuation in
+      let timer = Task { [weak self] in
+        do { try await Task.sleep(for: ceiling) } catch { return }
+        await self?.expireSignalWaiter(id)
+      }
+      signalWaiters[id] = SignalWaiter(signal: signal, after: mark, continuation: continuation, ceiling: timer)
+    }
+  }
+
+  private func count(of signal: SwitchSignal) -> Int {
+    switch signal {
+    case .detached: detachScan.count
+    case .attachUp: attachScan.count
+    }
+  }
+
+  private func resumeSignalWaiters() {
+    for (id, waiter) in signalWaiters where count(of: waiter.signal) > waiter.after {
+      signalWaiters[id] = nil
+      waiter.ceiling?.cancel()
+      waiter.continuation.resume()
+    }
+  }
+
+  private func expireSignalWaiter(_ id: UInt64) {
+    signalWaiters.removeValue(forKey: id)?.continuation.resume()
+  }
 
   func holdFramesForSwitch() {
     endSwitchHold(publish: false)
@@ -604,5 +656,32 @@ actor TerminalPipeline {
     lastMouseMode = .off
     lastMouseSgr = true
     eventSink.yield(.mouseModes(mode: .off, sgr: true))
+  }
+}
+
+/// What a typed zmx switch waits to see in the PTY before its next write.
+enum SwitchSignal: Sendable {
+  /// The client detached and reset the terminal.
+  case detached
+  /// A client attached and cleared the screen for the replay.
+  case attachUp
+}
+
+/// Counts a byte pattern in a stream, across read boundaries.
+struct OutputScan {
+  let pattern: [UInt8]
+  private(set) var count = 0
+  private var tail: [UInt8] = []
+
+  init(pattern: [UInt8]) { self.pattern = pattern }
+
+  mutating func feed(_ bytes: Data) {
+    let scanned = tail + bytes
+    var from = scanned.startIndex
+    while let hit = scanned[from...].firstRange(of: pattern) {
+      count += 1
+      from = hit.upperBound
+    }
+    tail = Array(scanned.suffix(pattern.count - 1))
   }
 }
