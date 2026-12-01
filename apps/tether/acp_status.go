@@ -38,7 +38,10 @@ type acpStatusLine struct {
 	// AgentVersion is the adapter version of a host-managed agent (`tether acp agent`).
 	AgentVersion string `json:"agentVersion,omitempty"`
 	// MultiClient: the session's holder lets several clients attach at once (absent from older ones).
-	MultiClient       bool       `json:"multiClient,omitempty"`
+	MultiClient bool `json:"multiClient,omitempty"`
+	// ReplayEnd describes this CLI, which serves the attach: a protocol-3 `tether` always answers
+	// the replay-end opt-in with the header, so a client may skip the quiet window (absent from older ones).
+	ReplayEnd         bool       `json:"replayEnd,omitempty"`
 	Pinned            bool       `json:"pinned,omitempty"`
 	Archived          bool       `json:"archived,omitempty"`
 	CustomTitle       string     `json:"customTitle,omitempty"`
@@ -52,7 +55,7 @@ func acpStatusOf(name string) (*acpStatusLine, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &acpStatusLine{Name: m.Name, State: "ended", Turn: "idle", Title: m.Title, Cwd: m.Cwd, Created: m.Created, EndedReason: m.EndedReason, MultiClient: m.MultiClient, Spawn: m.Spawn, AgentVersion: m.AgentVersion}
+	l := &acpStatusLine{Name: m.Name, State: "ended", Turn: "idle", Title: m.Title, Cwd: m.Cwd, Created: m.Created, EndedReason: m.EndedReason, MultiClient: m.MultiClient, ReplayEnd: true, Spawn: m.Spawn, AgentVersion: m.AgentVersion}
 	organization, err := readACPOrganization(name)
 	if err != nil {
 		// Ancillary metadata must never hide a healthy agent or its pending approval.

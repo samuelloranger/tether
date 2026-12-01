@@ -67,6 +67,8 @@ struct ACPChatSummary: Equatable, Identifiable, Sendable {
   var hasStatus = false
   /// The chat's holder lets several clients attach at once.
   var multiClient = false
+  /// From `acp status`: the host's `tether` always opens an attach with the replay-end header.
+  var replayEnd = false
   /// Background commands the holder counts as running; the host omits the field at zero.
   var tasks = 0
   var pinned = false

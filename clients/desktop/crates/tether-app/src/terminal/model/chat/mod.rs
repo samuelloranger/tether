@@ -843,7 +843,8 @@ impl Chats {
                 None,
                 self.files.as_ref(),
             )
-            .with_agent(self.agent_of(&chat));
+            .with_agent(self.agent_of(&chat))
+            .with_replay_end_header(chat.replay_end);
             self.sessions.insert(name.to_string(), session);
         }
         self.active = Some(name.to_string());
@@ -931,6 +932,7 @@ impl Chats {
             host_title: None,
             has_status: false,
             multi_client: multi,
+            replay_end,
             tasks: 0,
             organization: Default::default(),
         });

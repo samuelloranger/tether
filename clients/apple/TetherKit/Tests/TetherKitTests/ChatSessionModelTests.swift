@@ -139,6 +139,40 @@ final class ChatSessionModelTests: XCTestCase {
     model.leave()
   }
 
+  private func reopened(statusLine: String) -> Bool {
+    let chat = ACPChatStatusListing.parse(statusLine).chats[0]
+    let row = DrawerChatRows.rows(chats: [chat], titles: [:])[0]
+    return row.route(journal: ACPFixture.journal).replayEnd
+  }
+
+  func test_a_reopened_chat_whose_status_line_says_replay_end_waits_for_the_header_on_a_byte_less_dial() async throws {
+    let line = #"{"name":"c","state":"running","cwd":"/w","created":1,"logBytes":1,"replayEnd":true}"#
+    let flag = reopened(statusLine: line)
+    XCTAssertTrue(flag)
+    let stream = ScriptedByteStream()
+    let model = model(Dialer([stream]), replayEnd: flag)
+    let connecting = Task { await model.connect() }
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp)
+    stream.push(Data("{\"_tether\":{\"replayEnd\":0}}\n".utf8))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_reopened_chat_whose_status_line_lacks_replay_end_keeps_the_quiet_window() async throws {
+    let line = #"{"name":"c","state":"running","cwd":"/w","created":1,"logBytes":1}"#
+    let flag = reopened(statusLine: line)
+    XCTAssertFalse(flag)
+    let model = model(Dialer([ScriptedByteStream()]), replayEnd: flag)
+    let connecting = Task { await model.connect() }
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
   func test_queued_messages_wait_for_the_running_turn_and_removed_messages_never_send() async throws {
     let stream = ScriptedByteStream()
     let model = model(Dialer([stream]))

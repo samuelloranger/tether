@@ -350,6 +350,47 @@ fn a_chat_started_elsewhere_opens_read_only_without_spawning() {
     assert_eq!(s.composer.banner, "Started on another device. Read only.");
 }
 
+/// A reopened chat dialed with no byte yet; returns the harness, its name and generation.
+fn reopened(status_line: &str) -> (Harness, String, u64) {
+    let mut h = Harness::new();
+    h.exec(|t| *t == ExecTag::Status, status_line);
+    h.msg(ChatMsg::Select("chat-a".into()));
+    let jobs = h.take();
+    let (name, generation, _) = h.dial_of(&jobs).unwrap();
+    h.jobs = jobs;
+    h.msg(ChatMsg::Dialed {
+        name: name.clone(),
+        generation,
+        result: Ok(()),
+    });
+    h.exec(|t| matches!(t, ExecTag::Answers { .. }), "{}");
+    (h, name, generation)
+}
+
+#[test]
+fn a_reopened_chat_whose_status_line_says_replay_end_waits_for_the_header_on_a_byte_less_dial() {
+    let (mut h, name, generation) = reopened(
+        r#"{"name":"chat-a","state":"running","logBytes":10,"cwd":"/home/sam/web","created":100,"turn":"idle","replayEnd":true}"#,
+    );
+    let phase = |h: &Harness| h.chats.sessions[&name].link.phase();
+    pump_idle(&mut h, 1);
+    assert_eq!(phase(&h), tether_core::acp::format::Phase::CatchingUp);
+    h.feed(&name, generation, r#"{"_tether":{"replayEnd":0}}"#);
+    assert_eq!(phase(&h), tether_core::acp::format::Phase::Live);
+}
+
+#[test]
+fn a_reopened_chat_whose_status_line_lacks_replay_end_keeps_the_quiet_window() {
+    let (mut h, name, _) = reopened(
+        r#"{"name":"chat-a","state":"running","logBytes":10,"cwd":"/home/sam/web","created":100,"turn":"idle"}"#,
+    );
+    pump_idle(&mut h, 1);
+    assert_eq!(
+        h.chats.sessions[&name].link.phase(),
+        tether_core::acp::format::Phase::Live
+    );
+}
+
 #[test]
 fn a_missing_tool_on_the_host_stops_the_new_chat_with_the_reason() {
     let mut h = Harness::new();

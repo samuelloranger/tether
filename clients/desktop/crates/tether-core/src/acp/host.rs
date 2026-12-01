@@ -231,6 +231,8 @@ pub struct ChatSummary {
     pub has_status: bool,
     /// The chat's holder lets several clients attach at once.
     pub multi_client: bool,
+    /// From `acp status`: the host's `tether` always opens an attach with the replay-end header.
+    pub replay_end: bool,
     /// Background commands the holder counts as running, from `acp status`.
     pub tasks: u32,
     pub organization: super::organization::Organization,
@@ -249,6 +251,7 @@ impl ChatSummary {
             host_title: None,
             has_status: false,
             multi_client: false,
+            replay_end: false,
             tasks: 0,
             organization: Default::default(),
         }
@@ -303,6 +306,7 @@ pub fn parse_listing(output: &str) -> Listing {
                 host_title: None,
                 has_status: false,
                 multi_client: false,
+                replay_end: false,
                 tasks: 0,
                 organization: Default::default(),
             })
@@ -391,6 +395,7 @@ fn status_chat(line: &str) -> Option<ChatSummary> {
             .or(title),
         has_status: true,
         multi_client: object.get("multiClient").and_then(Value::as_bool) == Some(true),
+        replay_end: object.get("replayEnd").and_then(Value::as_bool) == Some(true),
         tasks: number_int(object.get("tasks"))
             .unwrap_or(0)
             .clamp(0, u32::MAX as i64) as u32,

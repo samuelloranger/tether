@@ -8,6 +8,7 @@ struct DrawerChatRow: Equatable, Identifiable {
   var state: DrawerChatState
   var cwd: String
   var multiClient = false
+  var replayEnd = false
   var pinned = false
   var archived = false
   var projectRoot: String?
@@ -26,6 +27,7 @@ struct DrawerChatRow: Equatable, Identifiable {
 
   func route(journal: ChatJournal) -> ChatRoute {
     var route = ChatRoute(existing: name, cwd: cwd, journal: journal, multiClient: multiClient, agentKey: agentKey)
+    route.replayEnd = replayEnd
     route.parent = parent
     route.customTitle = customTitle
     return route
@@ -46,7 +48,7 @@ enum DrawerChatRows {
       let subtitle = title == folder ? (ChatFormat.parentPath(chat.cwd).map(DrawerLayout.homeRelative) ?? chat.cwd) : folder
       return DrawerChatRow(
         name: chat.name, title: title, subtitle: subtitle, state: DrawerChatState(chat), cwd: chat.cwd,
-        multiClient: chat.multiClient, pinned: chat.pinned, archived: chat.archived, projectRoot: chat.projectRoot, customTitle: chat.customTitle, parent: chat.parent,
+        multiClient: chat.multiClient, replayEnd: chat.replayEnd, pinned: chat.pinned, archived: chat.archived, projectRoot: chat.projectRoot, customTitle: chat.customTitle, parent: chat.parent,
         agentKey: agentKey)
     }
   }

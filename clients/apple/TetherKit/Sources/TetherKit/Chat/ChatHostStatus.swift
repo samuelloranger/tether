@@ -43,6 +43,7 @@ enum ACPChatStatusListing {
       turn: (object["turn"] as? String).flatMap(ChatHostTurn.init(rawValue:)) ?? .idle,
       hostTitle: title.flatMap { $0.isEmpty ? nil : $0 }, hasStatus: true,
       multiClient: object["multiClient"] as? Bool == true,
+      replayEnd: object["replayEnd"] as? Bool == true,
       tasks: max(0, (object["tasks"] as? NSNumber)?.intValue ?? 0),
       pinned: object["pinned"] as? Bool == true, archived: object["archived"] as? Bool == true,
       customTitle: (object["customTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 },
