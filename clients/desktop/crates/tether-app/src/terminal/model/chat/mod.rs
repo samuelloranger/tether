@@ -843,7 +843,8 @@ impl Chats {
                 None,
                 self.files.as_ref(),
             )
-            .with_agent(self.agent_of(&chat));
+            .with_agent(self.agent_of(&chat))
+            .with_replay_end_header(chat.replay_end);
             self.sessions.insert(name.to_string(), session);
         }
         self.active = Some(name.to_string());
@@ -899,6 +900,7 @@ impl Chats {
         cwd: String,
         load: Option<String>,
         multi: bool,
+        replay_end: bool,
         agent: &'static AgentProfile,
         start: StartOptions,
         setup: tether_core::acp::journal::Journal,
@@ -930,6 +932,7 @@ impl Chats {
             host_title: None,
             has_status: false,
             multi_client: multi,
+            replay_end,
             tasks: 0,
             organization: Default::default(),
         });
@@ -942,6 +945,7 @@ impl Chats {
             self.files.as_ref(),
         )
         .with_agent(Some(agent))
+        .with_replay_end_header(replay_end)
         .with_start(start);
         self.sessions.insert(name.clone(), session);
         self.select(&name, now, out);
@@ -1399,6 +1403,7 @@ impl Chats {
                         cwd,
                         load,
                         multi,
+                        replay_end,
                         agent,
                         start,
                         dirs,
@@ -1411,7 +1416,9 @@ impl Chats {
                             mcp_servers: mcp,
                             ..Default::default()
                         };
-                        self.open_route(name, cwd, load, multi, agent, start, setup, now, out);
+                        self.open_route(
+                            name, cwd, load, multi, replay_end, agent, start, setup, now, out,
+                        );
                     }
                 }
             }

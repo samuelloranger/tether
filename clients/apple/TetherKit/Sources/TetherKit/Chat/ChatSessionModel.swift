@@ -38,6 +38,8 @@ final class ChatSessionModel {
   let loadSessionId: String?
   /// What the host is called in messages about it; the connection's host name.
   let hostLabel: String
+  /// The host's `tether` always opens an attach with the replay-end header, so the quiet window never runs.
+  private let hostSendsReplayEnd: Bool
   /// The agent the chat runs; nil for one this app does not know (no defaults, no Claude words).
   let agent: ChatAgentProfile?
   /// The New chat sheet's option picks for this chat: nil applies the stored defaults, `[:]` nothing.
@@ -128,7 +130,7 @@ final class ChatSessionModel {
     chatName: String, cwd: String, readOnly: Bool, join: Bool = false, store: any ChatJournalStore,
     titleStore: ChatTitleStore? = nil, customTitle: String? = nil,
     hostAnswers: HostAnswers? = nil, snapshots: (any ChatSnapshotStore)? = nil, inspect: Inspect? = nil,
-    outbox outboxStore: (any ChatOutboxStore)? = nil, hostLabel: String = "the host", loadSessionId: String? = nil,
+    outbox outboxStore: (any ChatOutboxStore)? = nil, hostLabel: String = "the host", hostSendsReplayEnd: Bool = false, loadSessionId: String? = nil,
     listFiles: ListFiles? = nil, spinnerVerbs: SpinnerVerbs? = nil, workflows: Workflows? = nil, workflowInterval: Duration = ChatWorkflowTracker.pollInterval, images: ChatImageStore? = nil,
     optionDefaults: ChatOptionDefaultsStore? = nil, agent: ChatAgentProfile? = ChatAgents.claude,
     optionPicks: [String: String]? = nil, changedPicks: Set<String> = [], optionsCache: ChatOptionsCache? = nil,
@@ -152,6 +154,7 @@ final class ChatSessionModel {
     self.workflows = workflows
     self.workflowInterval = workflowInterval
     self.hostLabel = hostLabel
+    self.hostSendsReplayEnd = hostSendsReplayEnd
     self.outboxStore = outboxStore
     self.outbox = ChatOutbox(restoring: outboxStore?.load() ?? [])
     self.snapshots = snapshots
@@ -203,7 +206,7 @@ final class ChatSessionModel {
       hostAnswers: { await ACPHostAnswers.read(name: route.name, config: config, store: hostKeyStore) },
       snapshots: files.snapshots(route.name),
       inspect: { await ACPHostInspect.summary(name: route.name, config: config, store: hostKeyStore) },
-      outbox: files.outbox(route.name), hostLabel: config.host, loadSessionId: route.loadSessionId,
+      outbox: files.outbox(route.name), hostLabel: config.host, hostSendsReplayEnd: route.replayEnd, loadSessionId: route.loadSessionId,
       listFiles: {
         await ACPHostExec.run(
           command: ChatFileList.command(cwd: route.cwd), config: config, store: hostKeyStore, deadline: 15)
@@ -348,13 +351,15 @@ final class ChatSessionModel {
     if let answersOutput { await fresh.adoptHostAnswers(ACPAnswerCommand.parseAnswers(answersOutput)) }
     client = fresh
     await flushBranchDraft()
-    link.dialSucceeded(at: .now)
+    link.dialSucceeded(at: .now, headerExpected: hostSendsReplayEnd)
     startWorkflowPolling(generation: mine)
     let updates = await fresh.updates()
     forwardTask = Task { [weak self] in
       for await next in updates {
         guard let self, !Task.isCancelled else { return }
+        let progress = await fresh.replayProgress
         self.receive(next, generation: mine)
+        self.replayProgressed(progress, generation: mine)
         try? await Task.sleep(for: Self.frameInterval)
       }
     }
@@ -795,18 +800,31 @@ final class ChatSessionModel {
 
   private func scheduleSettle() {
     settleTask?.cancel()
-    guard link.phase == .catchingUp else { return }
+    guard link.phase == .catchingUp, !link.endAnnounced else { return }
     settleTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(ChatLinkTracker.settleWindow))
       guard !Task.isCancelled, let self else { return }
       if self.link.settleIfQuiet(at: .now) {
-        self.holdingForReplay = false
-        self.flushHeld()
-        self.sendNextQueuedMessage()
+        self.goLive()
       } else {
         self.scheduleSettle()
       }
     }
+  }
+
+  /// The holder named where its replay ends: the quiet window stops deciding, and the link is
+  /// live once the received bytes get there.
+  private func replayProgressed(_ progress: ChatReplayProgress, generation mine: Int) {
+    guard mine == generation, progress != .unannounced, link.phase == .catchingUp else { return }
+    link.replayEndAnnounced()
+    settleTask?.cancel()
+    if progress == .reached, link.replayReached() { goLive() }
+  }
+
+  private func goLive() {
+    holdingForReplay = false
+    flushHeld()
+    sendNextQueuedMessage()
   }
 
   private func flushHeld() {

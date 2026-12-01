@@ -94,10 +94,12 @@ final class ChatListModel {
   }
 
   func route(for chat: ACPChatSummary) -> ChatRoute {
-    ChatRoute(
+    var route = ChatRoute(
       existing: chat.name, cwd: chat.cwd, journal: UserDefaultsChatJournalStore(name: chat.name).load(),
       multiClient: chat.multiClient,
       agentKey: ChatAgents.resolve(localKey: titles?.agent(for: chat.name), statusSpawn: chat.spawn)?.key)
+    route.replayEnd = chat.replayEnd
+    return route
   }
 
   func close() async { await closeConnection() }

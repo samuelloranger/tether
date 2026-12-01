@@ -161,4 +161,13 @@ final class ACPHostCheckTests: XCTestCase {
     XCTAssertTrue(reasons["copilot"]?.contains("Copilot CLI on devbox") ?? false)
     XCTAssertEqual(ACPHostCheck.unavailable(in: "", host: "devbox"), [:])
   }
+
+  func test_the_replay_end_header_needs_host_protocol_three() {
+    func output(_ protocolNumber: Int) -> String {
+      "tether=found\nversion={\"name\":\"tether\",\"protocol\":\(protocolNumber)}\nnode=ok\n"
+    }
+    XCTAssertFalse(ACPHostCheck.replayEnd(in: output(2)))
+    XCTAssertTrue(ACPHostCheck.replayEnd(in: output(3)))
+    XCTAssertFalse(ACPHostCheck.replayEnd(in: "tether=missing\n"))
+  }
 }

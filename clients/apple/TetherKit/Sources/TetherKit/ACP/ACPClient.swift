@@ -86,6 +86,7 @@ actor ACPClient {
   var state: ChatState { builder.state }
   var sessionId: String? { journal.sessionId }
   var receivedBytes: Int { builder.receivedBytes }
+  var replayProgress: ChatReplayProgress { builder.replayProgress }
   /// True when the agent's output could not be decoded; a resumed client then replays from zero.
   var failedDecoding: Bool { feedFailed }
 

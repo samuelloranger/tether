@@ -14,6 +14,7 @@ pub struct BranchDialog {
     pub cwd: String,
     pub agent: &'static tether_core::acp::agent::AgentProfile,
     pub multi: bool,
+    pub replay_end: bool,
     /// What the new chat's journal starts with: the fork point and the source chat's folders and servers.
     pub setup: tether_core::acp::journal::Journal,
 }
@@ -214,6 +215,7 @@ impl Chats {
                                 dialog.cwd,
                                 None,
                                 dialog.multi,
+                                dialog.replay_end,
                                 dialog.agent,
                                 StartOptions::Stored,
                                 Default::default(),
@@ -305,6 +307,11 @@ impl Chats {
                                 .into_iter()
                                 .find(|c| c.name == s.name)
                                 .is_some_and(|c| c.multi_client),
+                            replay_end: self
+                                .ordered()
+                                .into_iter()
+                                .find(|c| c.name == s.name)
+                                .is_some_and(|c| c.replay_end),
                         });
                     }
                     Err(message) => self.organization_error = message.into(),

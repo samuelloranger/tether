@@ -544,17 +544,21 @@ pub enum Phase {
     Ended,
 }
 
-/// shortcut: how long the replay must stay quiet before the transcript is trusted; a link that
-/// stalls longer goes live early. Replace with an end marker from the holder (#392).
+/// shortcut: for a host below `host::REPLAY_END_PROTOCOL`, or one never probed (a reopened chat),
+/// the replay is taken as over once it has been quiet this long, so a link that stalls longer goes
+/// live early. Drop it once the probe result reaches every dial and no supported host runs an
+/// older `tether`.
 pub const SETTLE_WINDOW: Duration = Duration::from_millis(400);
 
-/// Tracks the replay window after a (re)connect. The holder replays its whole log, and the
-/// transcript is trusted once no new state has arrived for `SETTLE_WINDOW`. Times are
-/// durations since any fixed start the caller keeps.
+/// Tracks the replay window after a (re)connect. The holder replays its log and says where the
+/// replay ends; the transcript is trusted once the received bytes reach that. Only a holder that
+/// does not say falls back to `SETTLE_WINDOW` without new state. Times are durations since any
+/// fixed start the caller keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkTracker {
     phase: Phase,
     last_activity: Option<Duration>,
+    end_announced: bool,
 }
 
 impl Default for LinkTracker {
@@ -568,6 +572,7 @@ impl LinkTracker {
         Self {
             phase: Phase::Connecting,
             last_activity: None,
+            end_announced: false,
         }
     }
 
@@ -598,8 +603,29 @@ impl LinkTracker {
     }
 
     pub fn dial_succeeded(&mut self, now: Duration) {
+        self.dial_succeeded_with(now, false);
+    }
+
+    /// `header_expected`: the host always opens with the replay-end header, so no quiet window
+    /// runs and the link stays catching up until the header's size is reached.
+    pub fn dial_succeeded_with(&mut self, now: Duration, header_expected: bool) {
         self.phase = Phase::CatchingUp;
         self.last_activity = Some(now);
+        self.end_announced = header_expected;
+    }
+
+    /// The holder named where its replay ends: the quiet window no longer decides.
+    pub fn replay_end_announced(&mut self) {
+        self.end_announced = true;
+    }
+
+    /// The received bytes reached the announced end. True when this call moved the link to live.
+    pub fn replay_reached(&mut self) -> bool {
+        if self.phase != Phase::CatchingUp || !self.end_announced {
+            return false;
+        }
+        self.phase = Phase::Live;
+        true
     }
 
     pub fn activity(&mut self, now: Duration) {
@@ -613,7 +639,10 @@ impl LinkTracker {
         let Some(last) = self.last_activity else {
             return false;
         };
-        if self.phase != Phase::CatchingUp || now.saturating_sub(last) < SETTLE_WINDOW {
+        if self.phase != Phase::CatchingUp
+            || self.end_announced
+            || now.saturating_sub(last) < SETTLE_WINDOW
+        {
             return false;
         }
         self.phase = Phase::Live;
@@ -1171,6 +1200,28 @@ mod tests {
         link.connection_lost();
         assert!(!link.allows_interaction());
         assert!(!link.settle_if_quiet(start + s(9.0)));
+    }
+
+    #[test]
+    fn an_announced_replay_end_replaces_the_quiet_window() {
+        let s = Duration::from_secs_f64;
+        let mut link = LinkTracker::new();
+        let start = s(1000.0);
+        link.dial_succeeded(start);
+        assert!(!link.replay_reached(), "no end announced yet");
+        link.replay_end_announced();
+        assert!(
+            !link.settle_if_quiet(start + s(30.0)),
+            "a stall is not an end"
+        );
+        assert!(link.replay_reached());
+        assert_eq!(link.phase(), Phase::Live);
+        assert!(!link.replay_reached(), "only the first call moves it");
+        link.dial_succeeded(start + s(40.0));
+        assert!(
+            link.settle_if_quiet(start + s(41.0)),
+            "a new dial forgets the announcement"
+        );
     }
 
     #[test]

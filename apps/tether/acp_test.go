@@ -413,3 +413,101 @@ func TestACPAgentEnvMarksTheChatAndDropsTheZmxSession(t *testing.T) {
 		t.Fatalf("env %q, want %q", got, want)
 	}
 }
+
+func TestACPReplayEndHeaderNamesTheLogSizeTheReplayReaches(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "h")
+	p := startAttach(t, "h", "--spawn", echoAgent)
+	fmt.Fprint(p.stdin, "one\ntwo\n")
+	p.readLine(t)
+	p.readLine(t)
+	_ = p.stdin.Close()
+	p.exitCode(t)
+	const log = "echo:one\necho:two\n"
+
+	t.Setenv(replayEndEnv, "1")
+	q := startAttach(t, "h", "--from", "4")
+	_ = q.stdin.Close()
+	want := replayEndHeader(int64(len(log))) + log[4:]
+	if got := q.readAll(t); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	t.Setenv(replayEndEnv, "")
+	old := startAttach(t, "h", "--from", "0")
+	_ = old.stdin.Close()
+	if got := old.readAll(t); got != log {
+		t.Fatalf("a client that did not ask must see the bare log, got %q", got)
+	}
+}
+
+func TestACPReplayEndIsSynthesizedForAHolderThatPredatesIt(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "o")
+	p := startAttach(t, "o", "--spawn", `echo first; sleep 30`)
+	p.readLine(t)
+	waitFor(t, "the daemon's meta", func() bool {
+		m, err := readACPMeta("o")
+		return err == nil && m.ReplayEnd
+	})
+	m, _ := readACPMeta("o")
+	m.ReplayEnd = false
+	if err := writeACPMeta(m); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(replayEndEnv, "1")
+	q := startAttach(t, "o", "--from", "0")
+	if got, want := q.readLine(t), replayEndHeader(int64(len("first\n"))); got != want {
+		t.Fatalf("an older holder would drop the handshake; the log size stands in, got %q want %q", got, want)
+	}
+	if got := q.readLine(t); got != "first\n" {
+		t.Fatalf("then the log, got %q", got)
+	}
+}
+
+func TestACPReplayEndIsSynthesizedForAnEndedChat(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "e")
+	p := startAttach(t, "e", "--spawn", "echo echo:one")
+	p.readAll(t)
+	p.exitCode(t)
+	waitFor(t, "the chat to end", func() bool {
+		m, err := readACPMeta("e")
+		return err == nil && m.State == "ended"
+	})
+	t.Setenv(replayEndEnv, "1")
+	q := startAttach(t, "e", "--from", "0")
+	_ = q.stdin.Close()
+	if got, want := q.readAll(t), replayEndHeader(int64(len("echo:one\n")))+"echo:one\n"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestACPDaemonAnnouncesReplayEndItself(t *testing.T) {
+	acpEnv(t)
+	cleanupSession(t, "d")
+	m, err := spawnACPDaemon("d", `sleep 30`, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ReplayEnd {
+		t.Fatal("the spawner's meta must not claim what the daemon process has not set")
+	}
+	waitFor(t, "the daemon to announce", func() bool {
+		cur, err := readACPMeta("d")
+		return err == nil && cur.ReplayEnd
+	})
+}
+
+func TestLogCounterSkipsTheHeaderLine(t *testing.T) {
+	var sink bytes.Buffer
+	c := &logCounter{w: &sink, skipHeader: true}
+	for _, chunk := range []string{`{"_tether":{"repl`, "ayEnd\":3}}\nab", "c\n"} {
+		if _, err := c.Write([]byte(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.n != 4 || sink.Len() != len(`{"_tether":{"replayEnd":3}}`)+1+4 {
+		t.Fatalf("counted %d, passed %d", c.n, sink.Len())
+	}
+}

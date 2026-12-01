@@ -9,6 +9,7 @@ use super::lines::{LineError, LineSplitter};
 use super::message::{AcpId, Inbound, decode};
 use super::question::{QuestionAction, QuestionValue};
 use super::reducer::{ChatEvent, ChatState, LinkState, reduce};
+use super::replay_end::ReplayEndScan;
 use super::session_setup::{AgentCaps, ForkSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +293,7 @@ pub struct TranscriptBuilder {
     consumed_offset: usize,
     received_bytes: usize,
     splitter: LineSplitter,
+    replay_end: ReplayEndScan,
     pending: VecDeque<Entry>,
     images: Option<Arc<dyn ImageSink>>,
     client_id: Option<String>,
@@ -310,6 +312,7 @@ impl TranscriptBuilder {
             consumed_offset: 0,
             received_bytes: 0,
             splitter: LineSplitter::default(),
+            replay_end: ReplayEndScan::default(),
             pending: sorted_entries(journal.entries.iter().cloned()),
             images,
             client_id: journal.client_id.clone(),
@@ -348,6 +351,7 @@ impl TranscriptBuilder {
             consumed_offset: snapshot.offset,
             received_bytes: snapshot.offset,
             splitter: LineSplitter::new(super::lines::DEFAULT_MAX_LINE_BYTES, snapshot.offset),
+            replay_end: ReplayEndScan::default(),
             pending,
             images,
             client_id: journal.client_id.clone(),
@@ -368,8 +372,23 @@ impl TranscriptBuilder {
         self.received_bytes
     }
 
+    /// True once the holder has named the log size its replay runs up to (a holder that predates
+    /// the header never does).
+    pub fn replay_end_announced(&self) -> bool {
+        self.replay_end.end().is_some()
+    }
+
+    /// True when the holder named its replay's end and the log bytes taken so far reach it.
+    pub fn replay_reached(&self) -> bool {
+        self.replay_end
+            .end()
+            .is_some_and(|end| self.received_bytes >= end)
+    }
+
     /// Returns the decoded messages so a live client can route responses to waiting requests.
     pub fn feed(&mut self, data: &[u8]) -> Result<Vec<Inbound>, LineError> {
+        let data = self.replay_end.strip(data);
+        let data = data.as_ref();
         self.received_bytes += data.len();
         let mut messages = Vec::new();
         for line in self.splitter.feed(data)? {
@@ -436,6 +455,29 @@ mod tests {
 
     fn replay(log: &[u8], journal: &Journal) -> ChatState {
         TranscriptBuilder::replay(log, journal, None).unwrap()
+    }
+
+    #[test]
+    fn the_replay_end_header_is_not_counted_and_the_replay_is_reached_at_the_named_size() {
+        let line = b"{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"params\":{}}\n";
+        let mut builder = TranscriptBuilder::new(&Journal::default(), None);
+        let header = format!("{{\"_tether\":{{\"replayEnd\":{}}}}}\n", line.len() * 2);
+        builder.feed(header.as_bytes()).unwrap();
+        assert!(builder.replay_end_announced());
+        assert_eq!(builder.received_bytes(), 0);
+        assert!(!builder.replay_reached());
+        builder.feed(line).unwrap();
+        assert!(!builder.replay_reached());
+        builder.feed(line).unwrap();
+        assert_eq!(builder.received_bytes(), line.len() * 2);
+        assert!(builder.replay_reached());
+    }
+
+    #[test]
+    fn a_replay_with_nothing_to_send_is_reached_by_the_header_alone() {
+        let mut builder = TranscriptBuilder::new(&Journal::default(), None);
+        builder.feed(b"{\"_tether\":{\"replayEnd\":0}}\n").unwrap();
+        assert!(builder.replay_reached());
     }
 
     fn tool_calls(state: &ChatState) -> Vec<&super::super::reducer::ToolCall> {

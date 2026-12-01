@@ -50,10 +50,11 @@ final class ChatSessionModelTests: XCTestCase {
   }
 
   private func model(
-    _ dialer: Dialer, journal: ChatJournal = ACPFixture.journal, readOnly: Bool = false
+    _ dialer: Dialer, journal: ChatJournal = ACPFixture.journal, readOnly: Bool = false, replayEnd: Bool = false
   ) -> ChatSessionModel {
     let model = ChatSessionModel(
-      chatName: "chat-t", cwd: "/work/project", readOnly: readOnly, store: InMemoryChatJournalStore(journal)
+      chatName: "chat-t", cwd: "/work/project", readOnly: readOnly, store: InMemoryChatJournalStore(journal),
+      hostSendsReplayEnd: replayEnd
     ) { try dialer.dial(spawn: $0, from: $1) }
     model.holdBackgroundTime = { {} }
     return model
@@ -77,6 +78,98 @@ final class ChatSessionModelTests: XCTestCase {
     XCTAssertTrue(model.canSend)
     XCTAssertEqual(model.state.title, "Hello.txt to out.txt")
     XCTAssertEqual(model.state.turn, .idle)
+    model.leave()
+  }
+
+  func test_a_stalled_replay_stays_held_until_the_hosts_announced_end_arrives() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer)
+    let connecting = Task { await model.connect() }
+    let log = ACPFixture.log()
+    stream.push(Data("{\"_tether\":{\"replayEnd\":\(log.count)}}\n".utf8))
+    stream.push(log.prefix(log.count / 2))
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp, "a quiet link is not a finished replay")
+    XCTAssertFalse(model.canSend)
+    stream.push(log.dropFirst(log.count / 2))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    XCTAssertEqual(model.state.title, "Hello.txt to out.txt")
+    model.leave()
+  }
+
+  func test_a_host_that_sends_the_header_keeps_a_byte_less_dial_catching_up_until_it_arrives() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer, replayEnd: true)
+    let connecting = Task { await model.connect() }
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp, "a slow first line is not a finished replay")
+    XCTAssertFalse(model.canSend)
+    let log = ACPFixture.log()
+    stream.push(Data("{\"_tether\":{\"replayEnd\":\(log.count)}}\n".utf8) + log)
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_header_of_the_resume_offset_alone_goes_live() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer, replayEnd: true)
+    let connecting = Task { await model.connect() }
+    stream.push(Data("{\"_tether\":{\"replayEnd\":0}}\n".utf8))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_host_below_the_header_protocol_settles_a_byte_less_dial_on_the_quiet_window() async throws {
+    let stream = ScriptedByteStream()
+    let dialer = Dialer([stream])
+    let model = model(dialer)
+    let connecting = Task { await model.connect() }
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  private func reopened(statusLine: String) -> Bool {
+    let chat = ACPChatStatusListing.parse(statusLine).chats[0]
+    let row = DrawerChatRows.rows(chats: [chat], titles: [:])[0]
+    return row.route(journal: ACPFixture.journal).replayEnd
+  }
+
+  func test_a_reopened_chat_whose_status_line_says_replay_end_waits_for_the_header_on_a_byte_less_dial() async throws {
+    let line = #"{"name":"c","state":"running","cwd":"/w","created":1,"logBytes":1,"replayEnd":true}"#
+    let flag = reopened(statusLine: line)
+    XCTAssertTrue(flag)
+    let stream = ScriptedByteStream()
+    let model = model(Dialer([stream]), replayEnd: flag)
+    let connecting = Task { await model.connect() }
+    try await Task.sleep(for: .seconds(1.2))
+    XCTAssertEqual(model.link.phase, .catchingUp)
+    stream.push(Data("{\"_tether\":{\"replayEnd\":0}}\n".utf8))
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
+    model.leave()
+  }
+
+  func test_a_reopened_chat_whose_status_line_lacks_replay_end_keeps_the_quiet_window() async throws {
+    let line = #"{"name":"c","state":"running","cwd":"/w","created":1,"logBytes":1}"#
+    let flag = reopened(statusLine: line)
+    XCTAssertFalse(flag)
+    let model = model(Dialer([ScriptedByteStream()]), replayEnd: flag)
+    let connecting = Task { await model.connect() }
+    let live = await settled(model)
+    XCTAssertTrue(live)
+    await connecting.value
     model.leave()
   }
 

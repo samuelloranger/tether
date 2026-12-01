@@ -40,7 +40,7 @@ func TestACPStatusTurnTransitions(t *testing.T) {
 	cleanupSession(t, "t")
 	p := startAttach(t, "t", "--spawn", script, "--cwd", t.TempDir())
 	waitTurn(t, "t", "idle")
-	if l := acpStatusJSON(t, "t"); l.State != "running" || l.Turn != "idle" || l.Title != "" || !l.MultiClient {
+	if l := acpStatusJSON(t, "t"); l.State != "running" || l.Turn != "idle" || l.Title != "" || !l.MultiClient || !l.ReplayEnd {
 		t.Fatalf("fresh %+v", l)
 	}
 
@@ -265,5 +265,24 @@ sleep 30`
 	bare := `read l; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'; sleep 30`
 	if out, _, code := runAcp(t, "options", "/proj", "--agent-cmd", fakeAgent(t, bare)); code != 0 || strings.TrimSpace(out) != `{"configOptions":[]}` {
 		t.Fatalf("no options: %d %q", code, out)
+	}
+}
+
+func TestACPStatusLineCarriesReplayEndForAnEndedChatToo(t *testing.T) {
+	acpEnv(t)
+	code := 0
+	if err := os.MkdirAll(acpDir("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeACPMeta(&acpMeta{Name: "x", State: "ended", ExitCode: &code}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := acpStatusOf("x")
+	if err != nil || !l.ReplayEnd {
+		t.Fatalf("%+v %v", l, err)
+	}
+	b, _ := json.Marshal(l)
+	if !strings.Contains(string(b), `"replayEnd":true`) {
+		t.Fatalf("%s", b)
 	}
 }

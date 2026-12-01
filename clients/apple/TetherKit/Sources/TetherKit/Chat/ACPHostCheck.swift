@@ -7,6 +7,8 @@ enum ACPHostCheck {
   static let requiredProtocol = 1
   /// From this protocol a new chat's holder lets several clients attach (`attach --client`).
   static let multiClientProtocol = 2
+  /// From this protocol `attach` always answers `TETHER_ACP_REPLAY_END` with the replay-end header.
+  static let replayEndProtocol = 3
 
   enum Problem: Equatable {
     case tetherMissing
@@ -68,13 +70,18 @@ enum ACPHostCheck {
   }
 
   /// Whether the host's `tether` starts holders that take several clients.
-  static func multiClient(in output: String) -> Bool {
+  static func multiClient(in output: String) -> Bool { hostProtocol(in: output, atLeast: multiClientProtocol) }
+
+  /// Whether the host's `tether` always opens an attach with the replay-end header.
+  static func replayEnd(in output: String) -> Bool { hostProtocol(in: output, atLeast: replayEndProtocol) }
+
+  private static func hostProtocol(in output: String, atLeast minimum: Int) -> Bool {
     output.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { $0.hasPrefix("version=") }
       .compactMap { Data($0.dropFirst("version=".count).utf8) }
       .compactMap { try? JSONDecoder().decode(Version.self, from: $0) }
-      .contains { $0.name == "tether" && ($0.protocolNumber ?? 0) >= multiClientProtocol }
+      .contains { $0.name == "tether" && ($0.protocolNumber ?? 0) >= minimum }
   }
 
   /// Node serves the npx-run agents; opencode and Copilot are their own binaries.
@@ -129,10 +136,10 @@ enum ACPHostCheck {
   /// Only what the picked agent needs is judged.
   static func verify(
     host: String, agent: ChatAgentProfile = ChatAgents.claude, exec: (String) async throws -> String
-  ) async -> (problem: String?, multiClient: Bool) {
-    guard let output = try? await exec(command) else { return (nil, false) }
+  ) async -> (problem: String?, multiClient: Bool, replayEnd: Bool) {
+    guard let output = try? await exec(command) else { return (nil, false, false) }
     let found = relevant(problems(in: output), for: agent)
-    return (message(for: found, host: host), multiClient(in: output))
+    return (message(for: found, host: host), multiClient(in: output), replayEnd(in: output))
   }
 }
 
@@ -158,6 +165,7 @@ extension ChatRoute {
       route.cwd = folder.path
     } catch { return .failed("Couldn't check the folder on the host. Try again.") }
     route.multiClient = check.multiClient
+    route.replayEnd = check.replayEnd
     route.agentKey = agent.key
     route.optionPicks = picks
     route.changedPicks = changed

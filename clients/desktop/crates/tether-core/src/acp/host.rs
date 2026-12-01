@@ -24,6 +24,12 @@ macro_rules! tether_acp {
 /// read the login profile that usually puts it there.
 pub const TETHER: &str = tether_acp!();
 
+/// From this protocol `attach` always answers `TETHER_ACP_REPLAY_END` with the replay-end header.
+pub const REPLAY_END_PROTOCOL: i64 = 3;
+
+/// Asks an attach for the header that says where the replay ends; an older `tether` ignores it.
+const REPLAY_END_ENV: &str = "TETHER_ACP_REPLAY_END=1";
+
 /// Pinned: the transcript reducer is written against this adapter's output, so a host never
 /// picks up a newer one on its own.
 pub const ADAPTER_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
@@ -45,7 +51,10 @@ pub fn attach_command(
     client: Option<&str>,
     revive: bool,
 ) -> String {
-    let mut command = format!("{TETHER} attach {} --from {from}", shell_quote(name));
+    let mut command = format!(
+        "{REPLAY_END_ENV} {TETHER} attach {} --from {from}",
+        shell_quote(name)
+    );
     if let Some(client) = client {
         command += &format!(" --client {}", shell_quote(client));
     }
@@ -222,6 +231,8 @@ pub struct ChatSummary {
     pub has_status: bool,
     /// The chat's holder lets several clients attach at once.
     pub multi_client: bool,
+    /// From `acp status`: the host's `tether` always opens an attach with the replay-end header.
+    pub replay_end: bool,
     /// Background commands the holder counts as running, from `acp status`.
     pub tasks: u32,
     pub organization: super::organization::Organization,
@@ -240,6 +251,7 @@ impl ChatSummary {
             host_title: None,
             has_status: false,
             multi_client: false,
+            replay_end: false,
             tasks: 0,
             organization: Default::default(),
         }
@@ -294,6 +306,7 @@ pub fn parse_listing(output: &str) -> Listing {
                 host_title: None,
                 has_status: false,
                 multi_client: false,
+                replay_end: false,
                 tasks: 0,
                 organization: Default::default(),
             })
@@ -382,6 +395,7 @@ fn status_chat(line: &str) -> Option<ChatSummary> {
             .or(title),
         has_status: true,
         multi_client: object.get("multiClient").and_then(Value::as_bool) == Some(true),
+        replay_end: object.get("replayEnd").and_then(Value::as_bool) == Some(true),
         tasks: number_int(object.get("tasks"))
             .unwrap_or(0)
             .clamp(0, u32::MAX as i64) as u32,
@@ -932,12 +946,19 @@ pub fn agent_unavailable(output: &str, agent: &AgentProfile, host: &str) -> Opti
 
 /// Whether the host's `tether` starts holders that take several clients.
 pub fn host_multi_client(output: &str) -> bool {
+    host_protocol_at_least(output, MULTI_CLIENT_PROTOCOL)
+}
+
+/// Whether the host's `tether` always opens an attach with the replay-end header.
+pub fn host_replay_end(output: &str) -> bool {
+    host_protocol_at_least(output, REPLAY_END_PROTOCOL)
+}
+
+fn host_protocol_at_least(output: &str, minimum: i64) -> bool {
     lines_of(output)
         .filter_map(|l| l.trim().strip_prefix("version="))
         .filter_map(|json| serde_json::from_str::<Version>(json).ok())
-        .any(|v| {
-            v.name.as_deref() == Some("tether") && v.protocol.unwrap_or(0) >= MULTI_CLIENT_PROTOCOL
-        })
+        .any(|v| v.name.as_deref() == Some("tether") && v.protocol.unwrap_or(0) >= minimum)
 }
 
 pub fn host_problem_message(problems: &[HostProblem], host: &str) -> Option<String> {
@@ -1002,16 +1023,16 @@ mod tests {
                 None,
                 false
             ),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --spawn 'npx -y @agentclientprotocol/claude-agent-acp@0.95.0' --cwd '/home/sam/my app'"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --spawn 'npx -y @agentclientprotocol/claude-agent-acp@0.95.0' --cwd '/home/sam/my app'"
         );
         assert_eq!(
             attach_command("chat-ab12", "/x", None, false, 0, None, false),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0"
         );
         assert!(attach_command("c", "/x", None, false, 4096, None, false).ends_with("--from 4096"));
         assert_eq!(
             attach_command("chat-ab12", "/x", None, false, 0, Some("k3x9"), false),
-            "PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'"
+            "TETHER_ACP_REPLAY_END=1 PATH=\"$HOME/.local/bin:$PATH\" tether acp attach 'chat-ab12' --from 0 --client 'k3x9'"
         );
     }
 
@@ -1603,6 +1624,13 @@ mod tests {
 
     #[test]
     fn a_protocol_two_host_starts_shared_holders() {
+        assert!(!host_replay_end(OURS));
+        assert!(!host_replay_end(
+            "tether=found\nversion={\"name\":\"tether\",\"protocol\":2}\n"
+        ));
+        assert!(host_replay_end(
+            "tether=found\nversion={\"name\":\"tether\",\"protocol\":3}\n"
+        ));
         assert!(!host_multi_client(OURS));
         assert!(host_multi_client(
             "tether=found\nversion={\"name\":\"tether\",\"version\":\"v6.2.0\",\"protocol\":2}\nnode=ok\n"

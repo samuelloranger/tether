@@ -95,6 +95,8 @@ pub struct Session {
     /// The journal says the agent can resume this chat's session; kept here so an ended chat with no client can offer it.
     resumable: bool,
     multi: bool,
+    /// The host always opens an attach with the replay-end header, so no quiet window runs.
+    replay_end_header: bool,
     /// What this client is called to a holder that takes several (`attach --client`).
     client_id: Option<String>,
     load: Option<String>,
@@ -216,6 +218,7 @@ impl Session {
             revive_note: None,
             resumable: files.is_some_and(|f| Self::journal_resumable(&f.journal(name))),
             multi,
+            replay_end_header: false,
             client_id: None,
             load,
             client: None,
@@ -295,6 +298,11 @@ impl Session {
         self.revive_note = None;
         self.notice = None;
         self.connect(ctx);
+    }
+
+    pub fn with_replay_end_header(mut self, on: bool) -> Self {
+        self.replay_end_header = on;
+        self
     }
 
     pub fn with_agent(mut self, agent: Option<&'static AgentProfile>) -> Self {
@@ -650,7 +658,8 @@ impl Session {
             self.learn_on_output = self.spawned;
             self.inspect(InspectWhy::Learn, ctx);
         }
-        self.link.dial_succeeded(ctx.now);
+        self.link
+            .dial_succeeded_with(ctx.now, self.replay_end_header);
         self.snapshot_at = ctx.now;
         self.persist_journal(ctx);
         for bytes in std::mem::take(&mut self.early) {
@@ -711,7 +720,25 @@ impl Session {
         }
         self.persist_journal(ctx);
         self.link.activity(ctx.now);
+        if self.link.phase() == LinkPhase::CatchingUp
+            && let Some(client) = self.client.as_ref()
+        {
+            if client.replay_end_announced() {
+                self.link.replay_end_announced();
+            }
+            if client.replay_reached() && self.link.replay_reached() {
+                self.go_live(ctx);
+                self.drive_held(ctx);
+            }
+        }
         self.touched();
+    }
+
+    /// The replay is over: the held transcript is shown and held work is released.
+    fn go_live(&mut self, ctx: &mut Ctx<'_>) {
+        self.holding = false;
+        self.persist_title(ctx);
+        self.publish_options(ctx);
     }
 
     pub fn on_closed(&mut self, generation: u64, ctx: &mut Ctx<'_>) {
@@ -1069,9 +1096,7 @@ impl Session {
     pub fn tick(&mut self, ctx: &mut Ctx<'_>) -> bool {
         let mut changed = false;
         if self.link.phase() == LinkPhase::CatchingUp && self.link.settle_if_quiet(ctx.now) {
-            self.holding = false;
-            self.persist_title(ctx);
-            self.publish_options(ctx);
+            self.go_live(ctx);
             changed = true;
         }
         if changed {
