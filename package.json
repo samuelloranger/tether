@@ -8,10 +8,10 @@
     "format": "biome check --write"
   },
   "dependencies": {
-    "bun-types": "^1.4.4"
+    "bun-types": "^1.4.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.5",
+    "@biomejs/biome": "2.6.9",
     "typescript": "~7.0.2"
   }
 }
